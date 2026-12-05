@@ -1,5 +1,6 @@
 export { ExchangeRepo, newExchangeDoc, newCommandId, type DispatchResult, type Clock } from './repo'
-export { apply, latestVersion, type Command, type QuotePatch, type RejectCode } from './reducer'
+export { apply, pruneConfirmations, latestVersion, type Command, type QuotePatch, type RejectCode } from './reducer'
+export { materialFields, confirmationState, missingForBreakdown, type MaterialField, type FieldUnit, type ConfirmState } from './fields'
 export { requestPersistentStorage, persistStatus, acquireWriterLock, type PersistStatus } from './device'
 export { KasautiDB } from './db'
 export * from './types'

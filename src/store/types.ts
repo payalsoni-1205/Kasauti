@@ -19,15 +19,21 @@ import { z } from 'zod'
  * so the same value is always written the same way (needed for hashing tomorrow).
  * Trailing zeros ARE allowed: "30.000" records that the scale showed three decimals.
  */
-export const Dec = z.string().regex(/^-?(0|[1-9]\d*)(\.\d+)?$/, 'not a decimal string')
+const DEC_RE = /^-?(0|[1-9]\d*)(\.\d+)?$/
+export const isDecString = (v: string) => DEC_RE.test(v)
+export const Dec = z.string().regex(DEC_RE, 'not a decimal string')
 export type Dec = z.infer<typeof Dec>
 
 const isNegative = (v: string) => v.startsWith('-') && /[1-9]/.test(v)
 const isZero = (v: string) => !/[1-9]/.test(v)
 const decimals = (v: string) => (v.includes('.') ? v.split('.')[1]!.length : 0)
 
-/** Exact comparison of two Dec strings without floating point. Returns -1, 0 or 1. */
+/**
+ * Exact comparison of two Dec strings without floating point. Returns -1, 0 or 1.
+ * Throws on a string that is not a decimal: callers inside schemas go through `ok()` first.
+ */
 export function compareDec(a: string, b: string): -1 | 0 | 1 {
+  if (!isDecString(a) || !isDecString(b)) throw new TypeError(`compareDec: not a decimal string (${a}, ${b})`)
   const scale = Math.max(decimals(a), decimals(b))
   const toInt = (v: string) => {
     const neg = v.startsWith('-')
@@ -40,27 +46,34 @@ export function compareDec(a: string, b: string): -1 | 0 | 1 {
   return x < y ? -1 : x > y ? 1 : 0
 }
 
+/**
+ * Every refinement below runs only on a well-formed decimal. A malformed string
+ * ("22K", "abc") is already reported by Dec's regex, so these checks pass it through
+ * instead of throwing. That way the store returns invalid_doc, never an exception.
+ */
+const ok = (check: (v: string) => boolean) => (v: string) => !isDecString(v) || check(v)
+
 /** Greater than zero, at most `dp` decimal places. */
 const positive = (dp: number) =>
-  Dec.refine((v) => !isNegative(v) && !isZero(v), 'must be greater than 0').refine(
-    (v) => decimals(v) <= dp,
+  Dec.refine(ok((v) => !isNegative(v) && !isZero(v)), 'must be greater than 0').refine(
+    ok((v) => decimals(v) <= dp),
     `at most ${dp} decimal places`,
   )
 
 /** Zero or more, at most `dp` decimal places. */
 const nonNegative = (dp: number) =>
-  Dec.refine((v) => !isNegative(v), 'must not be negative').refine((v) => decimals(v) <= dp, `at most ${dp} decimal places`)
+  Dec.refine(ok((v) => !isNegative(v)), 'must not be negative').refine(ok((v) => decimals(v) <= dp), `at most ${dp} decimal places`)
 
 /** Grams: > 0, up to 3 decimals (milligram). */
 export const Grams = positive(3)
 /** Fineness in parts per thousand: > 0 and ≤ 1000, up to 1 decimal ("999.9"). */
-export const FinenessPpt = positive(1).refine((v) => compareDec(v, '1000') <= 0, 'fineness cannot exceed 1000')
+export const FinenessPpt = positive(1).refine(ok((v) => compareDec(v, '1000') <= 0), 'fineness cannot exceed 1000')
 /** Percentage: 0 to 100, up to 2 decimals. */
-export const Pct = nonNegative(2).refine((v) => compareDec(v, '100') <= 0, 'percentage cannot exceed 100')
+export const Pct = nonNegative(2).refine(ok((v) => compareDec(v, '100') <= 0), 'percentage cannot exceed 100')
 /** Rupees that must be > 0 (rates, prices): up to 2 decimals. */
 export const PositiveRupees = positive(2)
 /** Signed rupees (cash can be negative = family receives): up to 2 decimals. */
-export const Rupees = Dec.refine((v) => decimals(v) <= 2, 'at most 2 decimal places')
+export const Rupees = Dec.refine(ok((v) => decimals(v) <= 2), 'at most 2 decimal places')
 
 /** Kept for compatibility: > 0, any precision. Prefer the specific types above. */
 export const PositiveDec = positive(6)
@@ -93,7 +106,7 @@ export const Piece = z.object({
     .nullable(),
   nonGold: z.enum(['none', 'stones', 'lac', 'filled', 'other']),
   evidence: z.array(Evidence),
-}).refine((p) => p.netWeight === null || compareDec(p.netWeight.value, p.grossWeight.value) <= 0, {
+}).refine((p) => p.netWeight === null || !isDecString(p.netWeight.value) || !isDecString(p.grossWeight.value) || compareDec(p.netWeight.value, p.grossWeight.value) <= 0, {
   message: 'net weight cannot be more than gross weight',
   path: ['netWeight'],
 })
@@ -169,6 +182,19 @@ export const DraftSet = z.object({
 })
 export type DraftSet = z.infer<typeof DraftSet>
 
+/**
+ * NEW (B, 5 Dec) — needs A's approval in contracts.
+ * A person confirmed that `key` has exactly `value`. If the value changes later, the
+ * confirmation no longer matches and is removed: "edit clears confirmation".
+ */
+export const Confirmation = z.object({
+  key: z.string().min(1),
+  value: z.string(),
+  at: z.string(),
+  by: Role,
+})
+export type Confirmation = z.infer<typeof Confirmation>
+
 export const ExchangeDoc = z.object({
   schemaVersion: z.literal(1),
   id: Ulid,
@@ -181,5 +207,7 @@ export const ExchangeDoc = z.object({
   versions: z.array(QuoteVersion),
   events: z.array(ExchangeEvent),
   drafts: z.array(DraftSet),
+  /** Optional on read so docs saved before this field existed still load (expand-only migration). */
+  confirmations: z.array(Confirmation).default([]),
 })
 export type ExchangeDoc = z.infer<typeof ExchangeDoc>

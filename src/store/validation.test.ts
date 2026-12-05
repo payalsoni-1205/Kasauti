@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ulid } from 'ulid'
-import { apply, compareDec, ExchangeDoc, ExchangeRepo, KasautiDB, newCommandId, newExchangeDoc, type Command, type Piece } from './index'
+import { apply, compareDec, FinenessPpt, Grams, Pct, PositiveRupees, Rupees, ExchangeDoc, ExchangeRepo, KasautiDB, newCommandId, newExchangeDoc, type Command, type Piece } from './index'
 
 const clock = { now: () => '2026-12-05T10:00:00.000Z' }
 
@@ -117,6 +117,56 @@ describe('domain limits', () => {
   it('rupees allow at most 2 decimals', () => {
     const r = apply(newExchangeDoc(clock), { type: 'editQuote', n: 1, patch: { shopQuoted: { cash: '10.005' } } })
     expect(r.ok && valid(r.doc)).toBe(false)
+  })
+})
+
+describe('review finding 3: malformed strings fail validation, never throw', () => {
+  const bad = ['22K', 'abc', '', '1e3', '१०', '10,5', ' 10', 'NaN', '--5', '5-', '.5']
+  const schemas = { FinenessPpt, Pct, Grams, PositiveRupees, Rupees }
+  for (const [name, schema] of Object.entries(schemas)) {
+    it.each(bad)(`${name}.safeParse(%j) returns failure without throwing`, (v) => {
+      expect(() => schema.safeParse(v)).not.toThrow()
+      expect(schema.safeParse(v).success).toBe(false)
+    })
+  }
+
+  it('a whole doc with malformed values fails validation without throwing', () => {
+    const p = { ...piece('old', '22K', 'abc', '22K') }
+    expect(() => ExchangeDoc.safeParse(docWith(p))).not.toThrow()
+    expect(valid(docWith(p))).toBe(false)
+  })
+
+  it('compareDec itself refuses malformed input with a clear error', () => {
+    expect(() => compareDec('22K', '1000')).toThrow(TypeError)
+  })
+
+  it('repository returns invalid_doc and leaves doc and rev unchanged', async () => {
+    const repo = new ExchangeRepo(new KasautiDB(`bad-${ulid()}`), clock)
+    const doc = await repo.create()
+    const before = await repo.get(doc.id)
+    const cases: Command[] = [
+      { type: 'addPiece', piece: piece('old', '30', null, '22K') },
+      { type: 'addPiece', piece: piece('old', 'abc') },
+      { type: 'addPiece', piece: piece('old', '30', 'x') },
+      { type: 'setRate', rate: { price: '₹14100', weightBasisGrams: '1', finenessBasisPpt: '24K', taxIncluded: false, source: 's', observedAt: clock.now(), synthetic: false } },
+    ]
+    for (const c of cases) {
+      const r = await repo.dispatch(doc.id, 0, newCommandId(), c)
+      expect(r).toMatchObject({ ok: false, code: 'invalid_doc' })
+    }
+    const p = piece('old')
+    const add = await repo.dispatch(doc.id, 0, newCommandId(), { type: 'addPiece', piece: p })
+    if (!add.ok) throw new Error(add.message)
+    const q = await repo.dispatch(doc.id, 1, newCommandId(), {
+      type: 'editQuote',
+      n: 1,
+      patch: { oldGold: [{ kind: 'fineness_deduction', pieceId: p.id, deductionPct: 'abc', deductionBase: 'value' }] },
+    })
+    expect(q).toMatchObject({ ok: false, code: 'invalid_doc' })
+    const after = await repo.get(doc.id)
+    expect(after?.rev).toBe(1)
+    expect(after?.pieces).toHaveLength(1)
+    expect({ ...after, pieces: [], rev: 0 }).toEqual({ ...before, pieces: [], rev: 0 })
   })
 })
 

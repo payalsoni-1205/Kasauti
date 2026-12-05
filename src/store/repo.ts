@@ -48,6 +48,7 @@ export function newExchangeDoc(clock: Clock = systemClock, lang: ExchangeDoc['la
     ],
     events: [],
     drafts: [],
+    confirmations: [],
   }
 }
 
@@ -94,13 +95,14 @@ export class ExchangeRepo {
       if (!row) return { ok: false, code: 'not_found', message: 'exchange not found' }
 
       if (await this.db.commands.get(commandId)) {
-        return { ok: true, doc: row.doc, duplicate: true }
+        return { ok: true, doc: ExchangeDoc.parse(row.doc), duplicate: true }
       }
       if (row.doc.rev !== expectedRev) {
         return { ok: false, code: 'stale_rev', message: 'this exchange changed elsewhere; reload it' }
       }
 
-      const result = apply(row.doc, cmd)
+      const at = this.clock.now()
+      const result = apply(ExchangeDoc.parse(row.doc), cmd, { now: at })
       if (!result.ok) return result
 
       const candidate = { ...result.doc, rev: row.doc.rev + 1 }
@@ -109,7 +111,6 @@ export class ExchangeRepo {
         return { ok: false, code: 'invalid_doc', message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }
       }
 
-      const at = this.clock.now()
       await this.db.docs.put({ id: docId, updatedAt: at, doc: parsed.data })
       await this.db.commands.add({ id: commandId, docId, at })
       return { ok: true, doc: parsed.data, duplicate: false }

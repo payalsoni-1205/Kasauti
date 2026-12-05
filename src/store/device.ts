@@ -20,21 +20,35 @@ export async function persistStatus(): Promise<PersistStatus> {
 }
 
 /**
- * Holds the writer lock for this tab until `release()` is called.
- * Returns null if another tab already holds it ("open in another tab").
- * Browsers without Web Locks get a lock that always succeeds; rev CAS still protects writes.
+ * Waits for the single-writer lock (Web Locks) and holds it until `release()`.
+ * Waiting (instead of giving up at once) means:
+ *  - React's development double-start does not lock the app out of itself, and
+ *  - when the other tab closes, this tab gets the lock on its own.
+ * `onBlocked` fires if the lock is not free within `blockedAfterMs` (another tab has it).
+ * Abort `signal` to stop waiting. Browsers without Web Locks get the lock at once;
+ * rev compare-and-swap still protects writes.
  */
-export async function acquireWriterLock(name = 'kasauti-writer'): Promise<{ release: () => void } | null> {
+export function acquireWriterLock(opts: { signal?: AbortSignal; onBlocked?: () => void; blockedAfterMs?: number; name?: string } = {}): Promise<{ release: () => void } | null> {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
-  if (!locks) return { release: () => {} }
+  if (!locks) return Promise.resolve({ release: () => {} })
 
   return new Promise((resolve) => {
-    void locks.request(name, { ifAvailable: true }, (lock) => {
-      if (!lock) {
+    let granted = false
+    const timer = setTimeout(() => {
+      if (!granted) opts.onBlocked?.()
+    }, opts.blockedAfterMs ?? 1000)
+
+    const req: LockOptions = opts.signal ? { mode: 'exclusive', signal: opts.signal } : { mode: 'exclusive' }
+    locks
+      .request(opts.name ?? 'kasauti-writer', req, () => {
+        granted = true
+        clearTimeout(timer)
+        return new Promise<void>((done) => resolve({ release: done }))
+      })
+      .catch(() => {
+        // Aborted while waiting.
+        clearTimeout(timer)
         resolve(null)
-        return
-      }
-      return new Promise<void>((done) => resolve({ release: done }))
-    })
+      })
   })
 }

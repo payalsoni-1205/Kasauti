@@ -8,7 +8,8 @@
  * Day 1 covers editing an open quote. Accept / revise / termsHash / events
  * arrive tomorrow (task b/2-b1) and slot into the same switch.
  */
-import type { DraftSet, ExchangeDoc, NewPieceQuote, OldGoldQuote, Piece, QuoteVersion, RateSnapshot } from './types'
+import { materialFields } from './fields'
+import type { DraftSet, ExchangeDoc, NewPieceQuote, OldGoldQuote, Piece, QuoteVersion, RateSnapshot, Role } from './types'
 
 export type QuotePatch = Partial<Pick<QuoteVersion, 'oldGold' | 'newPieces' | 'gst' | 'otherCharges' | 'shopQuoted'>>
 
@@ -21,6 +22,9 @@ export type Command =
   | { type: 'setRate'; rate: RateSnapshot | null }
   | { type: 'editQuote'; n: number; patch: QuotePatch }
   | { type: 'addDraftSet'; draftSet: DraftSet }
+  /** `value` must equal the field's current value, so a confirm made on a screen showing an old value fails. */
+  | { type: 'confirmField'; key: string; value: string; by: Role }
+  | { type: 'unconfirmField'; key: string }
 
 export type Rejection = { ok: false; code: RejectCode; message: string }
 export type Applied = { ok: true; doc: ExchangeDoc }
@@ -33,6 +37,8 @@ export type RejectCode =
   | 'bad_reference'
   | 'duplicate_piece_quote'
   | 'stale_draft'
+  | 'field_not_found'
+  | 'field_changed'
 
 const reject = (code: RejectCode, message: string): Rejection => ({ ok: false, code, message })
 
@@ -80,7 +86,29 @@ function checkReferences(doc: ExchangeDoc, oldGold: OldGoldQuote[], newPieces: N
   return null
 }
 
-export function apply(doc: ExchangeDoc, cmd: Command): Applied | Rejection {
+/** Context the repository supplies so the reducer itself stays free of clocks. */
+export interface ApplyContext {
+  now: string
+}
+
+/**
+ * Applies a command, then drops every confirmation whose value no longer matches
+ * the field it confirmed. That single rule is what makes "edit clears confirmation"
+ * hold for every edit, including ones added later.
+ */
+export function apply(doc: ExchangeDoc, cmd: Command, ctx: ApplyContext = { now: '' }): Applied | Rejection {
+  const r = applyRaw(doc, cmd, ctx)
+  if (!r.ok) return r
+  return { ok: true, doc: pruneConfirmations(r.doc) }
+}
+
+export function pruneConfirmations(doc: ExchangeDoc): ExchangeDoc {
+  const current = new Map(materialFields(doc).map((f) => [f.key, f.value]))
+  const kept = doc.confirmations.filter((c) => current.get(c.key) === c.value)
+  return kept.length === doc.confirmations.length ? doc : { ...doc, confirmations: kept }
+}
+
+function applyRaw(doc: ExchangeDoc, cmd: Command, ctx: ApplyContext): Applied | Rejection {
   switch (cmd.type) {
     case 'setLang':
       return { ok: true, doc: { ...doc, lang: cmd.lang } }
@@ -135,6 +163,20 @@ export function apply(doc: ExchangeDoc, cmd: Command): Applied | Rejection {
       // Drafts made against an older rev would land stale numbers in a newer quote.
       if (cmd.draftSet.docRev !== doc.rev) return reject('stale_draft', 'drafts were made for an older version of this exchange')
       return { ok: true, doc: { ...doc, drafts: [...doc.drafts, cmd.draftSet] } }
+    }
+
+    case 'confirmField': {
+      if (!quoteIsOpen(doc)) return reject('version_not_open', 'the latest quote is accepted; revise it first')
+      const field = materialFields(doc).find((f) => f.key === cmd.key)
+      if (!field) return reject('field_not_found', `no field ${cmd.key}`)
+      if (field.value !== cmd.value) return reject('field_changed', 'this value changed after it was shown; check it again')
+      const others = doc.confirmations.filter((c) => c.key !== cmd.key)
+      return { ok: true, doc: { ...doc, confirmations: [...others, { key: cmd.key, value: cmd.value, at: ctx.now, by: cmd.by }] } }
+    }
+
+    case 'unconfirmField': {
+      if (!quoteIsOpen(doc)) return reject('version_not_open', 'the latest quote is accepted; revise it first')
+      return { ok: true, doc: { ...doc, confirmations: doc.confirmations.filter((c) => c.key !== cmd.key) } }
     }
   }
 }

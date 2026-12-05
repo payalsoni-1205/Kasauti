@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { UpdatePrompt } from './app/UpdatePrompt'
 import { useOnline } from './app/useOnline'
-import { ExchangePlaceholder } from './screens/ExchangePlaceholder'
+import { EntryScreen } from './screens/entry/EntryScreen'
 import { Home } from './screens/Home'
 import { acquireWriterLock, persistStatus, type PersistStatus } from './store'
 
@@ -15,17 +15,17 @@ export default function App() {
 
   useEffect(() => {
     void persistStatus().then(setPersist)
-    let cancelled = false
+    const abort = new AbortController()
     let release: (() => void) | undefined
-    void acquireWriterLock().then((l) => {
-      if (cancelled) return l?.release()
+    void acquireWriterLock({ signal: abort.signal, onBlocked: () => setLock('other_tab') }).then((l) => {
+      if (abort.signal.aborted) return l?.release()
       if (l) {
         release = l.release
         setLock('held')
-      } else setLock('other_tab')
+      }
     })
     return () => {
-      cancelled = true
+      abort.abort()
       release?.()
     }
   }, [])
@@ -46,9 +46,9 @@ export default function App() {
 
       <main>
         {lock === 'other_tab' ? (
-          <p className="error">Kasauti is open in another tab. Close it and reload here.</p>
+          <p className="error">Kasauti is open in another tab. Close that tab — this one will continue by itself. · कसौटी दूसरे टैब में खुली है। उसे बंद करें, यह टैब अपने आप चल पड़ेगा।</p>
         ) : lock === 'pending' ? null : openId ? (
-          <ExchangePlaceholder id={openId} onBack={() => setOpenId(null)} />
+          <EntryScreen id={openId} onBack={() => setOpenId(null)} />
         ) : (
           <Home onOpen={setOpenId} persist={persist} onPersist={setPersist} />
         )}

@@ -2,7 +2,7 @@
  * Feature flags. Off by default; a device can turn one on with ?flags=VOICE,EXPORT
  * (saved in localStorage so it sticks on that phone).
  */
-export const FLAGS = ['VOICE', 'WHATIF', 'JEWELLER_ACK', 'EXPORT', 'DEMO_REPLAY'] as const
+export const FLAGS = ['VOICE', 'WHATIF', 'JEWELLER_ACK', 'EXPORT', 'DEMO_REPLAY', 'SAMPLE'] as const
 export type Flag = (typeof FLAGS)[number]
 
 const KEY = 'kasauti.flags'
