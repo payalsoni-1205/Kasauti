@@ -69,7 +69,7 @@ export function corsHeaders(req: Request, env: Env): Record<string, string> {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key',
-    'Access-Control-Expose-Headers': 'X-Request-Id, Retry-After',
+    'Access-Control-Expose-Headers': 'X-Request-Id, Retry-After, Idempotent-Replay',
     'Access-Control-Max-Age': '600',
     Vary: 'Origin',
   }

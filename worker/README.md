@@ -31,7 +31,7 @@ Checks, in this order:
 | 1 | Kill switch: `EXTRACTION_ENABLED` must be exactly `true` | 503 `extraction_disabled` |
 | 2 | Browser `Origin`, if sent, must be in `ALLOWED_ORIGINS` | 403 `origin_not_allowed` |
 | 3 | Demo token valid and not expired (missing server config fails closed) | 401 `bad_token` |
-| 4 | Rate limit: 6/min per client IP, 30/min overall (per instance, best effort) | 429 `rate_limited` + `Retry-After` |
+| 4 | Rate limit: 6/min per client IP, 30/min overall (per instance, best effort). A cache replay is refunded, so retries do not use it up | 429 `rate_limited` + `Retry-After` |
 | 5 | `Idempotency-Key` is a ULID; it is scoped to the client (IP), so one phone's key never reaches another's answer | 400 `missing_idempotency_key` |
 | 6 | Same key still running (same client) | 409 `duplicate_in_flight` |
 | 7 | Body read with a hard cap (also when `Content-Length` is missing or wrong) | 413 `too_large` |
@@ -41,7 +41,7 @@ Checks, in this order:
 | 11 | Real duration ≤ 30 s, ≥ 0.5 s. WebM: the largest of the **Opus frame count** (what a decoder plays), block timestamps and the Duration header, so forged timestamps cannot hide audio. WAV: data size | 422 `too_long` / `too_short` |
 | 12 | Silence never sent to Sarvam: WAV by loudness; WebM by Opus packet density (≥ 95 % of packets ≤ 0.25 bytes/ms; Chrome writes 8-byte packets for silence) | 422 `no_speech` |
 | 13 | Same key + same audio + same `meta` → stored answer replayed (60 s), no second Sarvam call. Anything else under that key refused, with no transcript | 422 `idempotency_key_reused` |
-| 14 | Sarvam `saaras:v4`, `codemix`, 20 s timeout; gold key-word list (`keyterms`) only if `STT_KEYTERMS=true` | see below |
+| 14 | Sarvam `saaras:v4`, `codemix`, 20 s timeout; gold key-word list (`keyterms`) when `STT_KEYTERMS=true` (default in `wrangler.toml`; live A/B: "Priority" → "शुद्धता", the meaning preserved) | see below |
 | 15 | Filler-only transcript (Sarvam returned "हाँ।" for 3 s of silence) | 422 `no_speech` |
 
 | Sarvam result | Worker answer |
@@ -62,15 +62,20 @@ Checks, in this order:
 - **Privacy:** the worker never keeps audio. It holds the JSON answer (including the transcript) **in memory for up to 60 seconds** so a retry gets the same answer; it is not written to disk or a database, and it disappears when the instance restarts. Sarvam's own retention and logging are **not yet verified**.
 - **Silence detection** catches digital or near-digital silence only. A noisy shop is not "silent", and Sarvam may still turn noise into a word or number. That is why every value must be confirmed on screen (C9); the worker never confirms anything.
 - **Kill switch and token are checked before any cached answer is served.**
+- **Client identity = Cloudflare's `CF-Connecting-IP`.** On the deployed Worker, Cloudflare sets it at the edge and overwrites anything the caller sends, so a caller cannot pick another phone's identity. Phones behind one network (shop Wi-Fi, mobile carrier NAT) share an IP: they share the rate limit, but their keys stay separate because keys are random ULIDs and a replay also needs the exact same audio and `meta`. Under `wrangler dev` there is no such header, so all local callers share one bucket.
+- **Silence check calibration (real Chrome encoder):** only exact digital zero gives 8-byte packets. Speech-like sound down to -80 dBFS and room noise at -70 dBFS give 110–179-byte packets and are always sent to Sarvam.
+- **Sarvam can mishear numbers** (live: ₹62,500 once came back as ₹68,500 with HTTP 200). The worker passes text through unchanged — no hard-coded replacements — and every number must be confirmed by the family (C9).
 - **Duration** is read from WebM block timestamps. A file can still contain audio the parser does not see only if it is malformed, in which case it is refused.
 - iPhone Safari records MP4/AAC, which is refused by design (demo phones are Android).
 
 ## Run
 
+Node **24 LTS** (or 22.12+) — see `.nvmrc` and `engines` in `package.json`. Node 25 works but is outside vitest's supported range.
+
 ```bash
 cd worker
 npm install
-npm test            # 238 tests, all with a fake Sarvam (no network)
+npm test            # 252 tests, all with a fake Sarvam (no network)
 npm run typecheck
 cp .dev.vars.example .dev.vars   # fill in locally; never commit or paste keys
 npm run dev         # http://localhost:8787/v1/health

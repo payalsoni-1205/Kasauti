@@ -33,6 +33,15 @@ export class RateLimiter {
     this.hits.set(client, mine)
     return 0
   }
+
+  /** Gives back the most recent hit (used when the answer was a replay that cost no provider call). */
+  refund(client: string) {
+    const mine = this.hits.get(client)
+    const t = mine?.pop()
+    if (t === undefined) return
+    const i = this.all.lastIndexOf(t)
+    if (i >= 0) this.all.splice(i, 1)
+  }
 }
 
 export interface StoredResponse {

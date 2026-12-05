@@ -629,3 +629,62 @@ function forgeTimestamps(src: Uint8Array): Uint8Array {
   }
   return b
 }
+
+// ------------------------------------------------------------------ Astra review 03 + live browser findings
+
+describe('Astra review 03', () => {
+  it('BUG (found in live browser test): the browser can read Idempotent-Replay on a cross-origin replay', async () => {
+    const { call } = setup()
+    const key = ulid()
+    const m = meta()
+    await call(upload({ key, meta: m, headers: { Origin: ORIGIN } }))
+    const r = await call(upload({ key, meta: m, headers: { Origin: ORIGIN } }))
+    expect(r.headers.get('Idempotent-Replay')).toBe('true')
+    const exposed = (r.headers.get('Access-Control-Expose-Headers') ?? '').split(',').map((s) => s.trim())
+    expect(exposed).toEqual(expect.arrayContaining(['Idempotent-Replay', 'X-Request-Id', 'Retry-After']))
+  })
+  it('replay returns the original body byte for byte (same requestId, transcript, docRev); the X-Request-Id header is new', async () => {
+    const { call } = setup()
+    const key = ulid()
+    const m = meta({ docRev: 5 })
+    const a = await call(upload({ key, meta: m }))
+    const b = await call(upload({ key, meta: m }))
+    const [ta, tb] = [await a.text(), await b.text()]
+    expect(tb).toBe(ta)
+    expect(JSON.parse(tb).requestId).toBe('req-1')
+    expect(b.headers.get('X-Request-Id')).toBe('req-2')
+  })
+  it('R03-04 replays do not use up the rate limit; new recordings still do', async () => {
+    const { call, fetchImpl } = setup(sarvam(), { limiter: new RateLimiter(6, 30) })
+    const h = { 'CF-Connecting-IP': '9.9.9.9' }
+    const key = ulid()
+    const m = meta()
+    expect((await call(upload({ key, meta: m, headers: h }))).status).toBe(200)
+    for (let i = 0; i < 10; i++) expect((await call(upload({ key, meta: m, headers: h }))).status).toBe(200) // 10 replays
+    const fresh: number[] = []
+    for (let i = 0; i < 6; i++) fresh.push((await call(upload({ headers: h }))).status)
+    expect(fresh).toEqual([200, 200, 200, 200, 200, 429]) // 1 + 5 new = 6 provider calls, then limited
+    expect(fetchImpl).toHaveBeenCalledTimes(6)
+  })
+  it.each([
+    'chrome-voice-minus60db.webm',
+    'chrome-voice-minus80db.webm',
+    'chrome-noise-minus70db.webm',
+    'chrome-voice60-in-noise70.webm',
+  ])('R03-02 quiet sound %s is never discarded as silence (goes to Sarvam)', async (f) => {
+    const { call, fetchImpl } = setup()
+    expect((await call(upload({ audio: fixture(f) }))).status).toBe(200)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+  it('R03-03 without Cloudflare\'s CF-Connecting-IP (local dev) all callers share one bucket — limits still hold', async () => {
+    const { call, fetchImpl } = setup(sarvam(), { limiter: new RateLimiter(6, 30) })
+    for (let i = 0; i < 8; i++) await call(upload())
+    expect(fetchImpl).toHaveBeenCalledTimes(6)
+  })
+  it('T10 finding: a wrong number from Sarvam (₹68,500 for ₹62,500) is passed through unchanged as text, never "corrected" or confirmed', async () => {
+    const r = await setup(sarvam(200, { transcript: '68,500 रुपये 10 ग्राम का।' })).call(upload())
+    const b = (await r.json()) as { transcript: string; drafts: unknown[]; warnings: unknown[] }
+    expect(b.transcript).toBe('68,500 रुपये 10 ग्राम का।') // no hard-coded replacements
+    expect(b.drafts).toEqual([])
+  })
+})

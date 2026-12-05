@@ -7,3 +7,5 @@ compatibility_date = "2026-12-01"
 EXTRACTION_ENABLED = "false"
 # Comma-separated web app origins allowed to call this service.
 ALLOWED_ORIGINS = "http://localhost:5173"
+# Gold key-word list for Sarvam. Live A/B (5 Dec): "Priority पता नहीं है" → "शुद्धता पता नहीं है" with it on.
+STT_KEYTERMS = "true"

@@ -57,7 +57,7 @@ export function fileNameFor(mime: string): string {
 
 /**
  * Words Sarvam should listen for (saaras:v4 `keyterms`). Added after the live run heard
- * "प्योरिटी पता नहीं है" as "Priority पता नहीं है". Off unless STT_KEYTERMS=true, until a live A/B run confirms it helps.
+ * "प्योरिटी पता नहीं है" as "Priority पता नहीं है". Live A/B (5 Dec): with keyterms → "शुद्धता पता नहीं है". On via STT_KEYTERMS=true (wrangler.toml).
  */
 export const GOLD_KEYTERMS = [
   'प्योरिटी', 'purity', 'शुद्धता', 'कैरेट', 'karat', 'हॉलमार्क', 'hallmark', 'HUID',

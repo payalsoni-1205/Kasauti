@@ -76,9 +76,15 @@ async function onStop() {
   const note = peak < 0.02 ? ' — microphone level was very low (the app will warn before sending)' : ''
   $('status').textContent = `Recorded ${(blob.size / 1024).toFixed(1)} KB, peak level ${peak.toFixed(2)}${note}`
   await send()
-  $('again').disabled = $('newkey').disabled = false
 }
+let sending = false
 async function send() {
+  if (sending) return // one request at a time (a double click would otherwise show 409 duplicate_in_flight)
+  sending = true
+  $('again').disabled = $('newkey').disabled = $('rec').disabled = true
+  try { await sendOnce() } finally { sending = false; $('rec').disabled = false; if (blob) $('again').disabled = $('newkey').disabled = false }
+}
+async function sendOnce() {
   const form = new FormData()
   form.append('audio', blob, 'recording.webm')
   form.append('meta', JSON.stringify(meta))
@@ -86,9 +92,10 @@ async function send() {
   try {
     const r = await fetch($('url').value.replace(/\/$/, '') + '/v1/extract/audio', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Idempotency-Key': key }, body: form })
     const ms = Math.round(performance.now() - t)
-    const replay = r.headers.get('Idempotent-Replay') ? ' (replayed from cache, no Sarvam call)' : ''
+    const replay = r.headers.get('Idempotent-Replay') ? ' — REPLAYED from cache, no Sarvam call' : ''
+    const key8 = key.slice(-6)
     const text = await r.text()
-    $('out').innerHTML = `<b class="${r.ok ? 'ok' : 'bad'}">HTTP ${r.status}</b> in ${ms} ms${replay}\n` + text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c])
+    $('out').innerHTML = `<b class="${r.ok ? 'ok' : 'bad'}">HTTP ${r.status}</b> in ${ms} ms${replay} · key …${key8}\n` + text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c])
   } catch (e) {
     $('out').innerHTML = `<b class="bad">Could not reach the worker</b>: ${e.message}. Is <code>npm run dev</code> running?`
   }

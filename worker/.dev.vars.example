@@ -8,5 +8,5 @@ DEMO_TOKEN=
 DEMO_TOKEN_EXPIRES_AT=2026-12-31T23:59:59+05:30
 # Local only: overrides the "false" in wrangler.toml so you can test extraction.
 EXTRACTION_ENABLED=true
-# "true" sends the gold key-word list to Sarvam (fixes 'प्योरिटी' heard as 'Priority' if the A/B run confirms it).
-STT_KEYTERMS=false
+# Gold key-word list for Sarvam (on by default in wrangler.toml; set false here to compare).
+# STT_KEYTERMS=true

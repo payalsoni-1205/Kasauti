@@ -197,3 +197,15 @@ describe('WAV', () => {
 describe('other formats are refused by design (WebM/Opus only, WAV for fixtures)', () => {
   it.each(['tone-3s.ogg', 'tone-3s.m4a'])('%s', (f) => expect(inspectAudio(fixture(f))).toEqual({ ok: false, reason: 'unsupported_codec' }))
 })
+
+describe('R03-02: the WebM silence check only fires on digital silence (Chrome encoder, measured)', () => {
+  // Chrome writes 8-byte packets only for exact digital zero. Speech-like sound even at -80 dBFS
+  // (inaudible) and room noise at -70 dBFS produce 110–179-byte packets.
+  it.each([
+    ['chrome-voice-minus60db.webm', false],
+    ['chrome-voice-minus80db.webm', false],
+    ['chrome-noise-minus70db.webm', false],
+    ['chrome-voice60-in-noise70.webm', false],
+    ['chrome-silence-3s.webm', true],
+  ])('%s → silent %s', (f, silent) => expect(inspectAudio(fixture(f))).toMatchObject({ ok: true, silent }))
+})

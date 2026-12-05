@@ -143,6 +143,7 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
     const audioHash = await sha256Hex(new Uint8Array([...audio, 0, ...new TextEncoder().encode(JSON.stringify(meta))]))
     if (prior?.state === 'done') {
       if (prior.audioHash !== audioHash) return f('idempotency_key_reused', 'This Idempotency-Key was used for a different recording or details.')
+      limiter.refund(client) // a replay costs no provider call, so it does not use up the rate limit
       return new Response(prior.response.body, {
         status: prior.response.status,
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Request-Id': rid, 'Idempotent-Replay': 'true', ...corsHeaders(req, env) },
