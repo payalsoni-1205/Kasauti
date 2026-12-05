@@ -1,0 +1,40 @@
+:root {
+  --gold: #7a4a0a;
+  --gold-light: #e8b84a;
+  --bg: #fffaf0;
+  --ink: #1f1a14;
+  --muted: #6b6257;
+  --ok: #1f7a3a;
+  --warn: #9a5b00;
+  --err: #b3261e;
+  font-family: system-ui, 'Noto Sans Devanagari', 'Noto Sans', sans-serif;
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; min-height: 48px; cursor: pointer; }
+.app { max-width: 520px; margin: 0 auto; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+header h1 { margin: 0; color: var(--gold); font-size: 1.8rem; }
+header .en { font-size: 1rem; color: var(--muted); font-weight: 500; }
+.tagline { margin: 4px 0 8px; color: var(--muted); font-size: 0.9rem; }
+.status { display: flex; gap: 8px; flex-wrap: wrap; }
+.pill { font-size: 0.75rem; padding: 2px 10px; border-radius: 999px; border: 1px solid currentColor; }
+.pill.ok { color: var(--ok); }
+.pill.warn { color: var(--warn); }
+.banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0; padding: 8px 12px; border-radius: 8px; background: #fff1d6; }
+.banner.ok { background: #e3f4e8; }
+.banner span { flex: 1; }
+.primary { background: var(--gold); color: #fff; border: 0; border-radius: 10px; padding: 0 20px; }
+.big { width: 100%; min-height: 60px; font-size: 1.15rem; margin: 16px 0; }
+.danger { background: none; color: var(--err); border: 1px solid var(--err); border-radius: 10px; padding: 0 16px; }
+.link { background: none; border: 0; color: var(--gold); padding: 0 8px; min-height: 40px; }
+h2 { font-size: 1.05rem; margin: 20px 0 8px; }
+.list { list-style: none; margin: 0; padding: 0; }
+.row { width: 100%; display: flex; justify-content: space-between; align-items: center; background: #fff; border: 1px solid #eadfcd; border-radius: 10px; padding: 0 14px; margin-bottom: 8px; text-align: left; }
+.muted { color: var(--muted); }
+.error { color: var(--err); }
+.json { background: #fff; border: 1px solid #eadfcd; border-radius: 8px; padding: 8px; font-size: 12px; overflow: auto; max-height: 50vh; }
+footer { margin-top: 32px; font-size: 0.75rem; text-align: center; }
