@@ -75,7 +75,8 @@ Node **24 LTS** (or 22.12+) — see `.nvmrc` and `engines` in `package.json`. No
 ```bash
 cd worker
 npm install
-npm test            # 252 tests, all with a fake Sarvam (no network)
+npm test            # 784 tests (252 worker + 532 C3 number parser), no network
+npm run mutation    # C3: 57 known bugs re-introduced one at a time; each must make tests fail
 npm run typecheck
 cp .dev.vars.example .dev.vars   # fill in locally; never commit or paste keys
 npm run dev         # http://localhost:8787/v1/health
@@ -104,6 +105,10 @@ Open http://localhost:5173 in Chrome or Edge, allow the microphone, press **Reco
 The page records exactly like the phone app will (WebM/Opus, 24 kbps, stops at 25 s), sends it with `meta` and an
 `Idempotency-Key`, and shows the answer. **Send again** must show "replayed from cache, no Sarvam call".
 Generated audio goes to `scripts/out/` (git-ignored). The key is read from `.dev.vars` and never printed.
+
+## Number parser (C3)
+
+`src/numbers/` reads numbers, units, rate basis, corrections, ambiguity, unknown and zero values from a transcript. See `src/numbers/README.md`. It is a library for C4; the `/v1/extract/audio` response is unchanged (`drafts: []`).
 
 ## Test fixtures
 
