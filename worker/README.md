@@ -1,0 +1,110 @@
+# kasauti-worker (Developer C)
+
+Small Cloudflare Worker that turns a short voice recording into **draft** fields.
+The phone app stays fully usable without it: typing always works, and every draft must be confirmed by the family.
+Drafts never go straight into the calculation.
+
+## Routes
+
+### `GET /v1/health`
+`{ ok, service, version, extraction: "enabled" | "disabled", sttConfigured }`
+
+### `POST /v1/extract/audio`
+
+```http
+Authorization: Bearer <DEMO_TOKEN>
+Idempotency-Key: <ULID from the app, new per recording>
+Content-Type: multipart/form-data
+  audio: WebM/Opus (what Chrome on Android records), ≤ 256 KB, ≤ 30 s   (WAV accepted for test fixtures)
+  meta:  {"lang":"hi-IN"|"en-IN","consentId":"<ULID>","docRev":7,"clientVersion":"0.1.0"}
+```
+
+`200 { ok, requestId, docRev, transcript, languageCode, durationMs, drafts: [], warnings: [] }`
+(`drafts` is filled in C4. The app must drop the answer if `docRev` ≠ its current revision.)
+
+Errors: `{ ok:false, requestId, error:{ code, message }, retryAfterS? }`. Every message tells the family to record again or type.
+
+Checks, in this order:
+
+| # | Check | Failure |
+| --- | --- | --- |
+| 1 | Kill switch: `EXTRACTION_ENABLED` must be exactly `true` | 503 `extraction_disabled` |
+| 2 | Browser `Origin`, if sent, must be in `ALLOWED_ORIGINS` | 403 `origin_not_allowed` |
+| 3 | Demo token valid and not expired (missing server config fails closed) | 401 `bad_token` |
+| 4 | Rate limit: 6/min per client IP, 30/min overall (per instance, best effort) | 429 `rate_limited` + `Retry-After` |
+| 5 | `Idempotency-Key` is a ULID; it is scoped to the client (IP), so one phone's key never reaches another's answer | 400 `missing_idempotency_key` |
+| 6 | Same key still running (same client) | 409 `duplicate_in_flight` |
+| 7 | Body read with a hard cap (also when `Content-Length` is missing or wrong) | 413 `too_large` |
+| 8 | Multipart with exactly one `audio` file part and one `meta` part | 400 `invalid_body` |
+| 9 | `meta` fields valid; unknown fields refused | 400 `invalid_meta` |
+| 10 | Real format from the file's bytes (not the label): WebM with Opus, or 16-bit PCM WAV | 415 `bad_codec` / 422 `audio_rejected` |
+| 11 | Real duration ≤ 30 s, ≥ 0.5 s. WebM: the largest of the **Opus frame count** (what a decoder plays), block timestamps and the Duration header, so forged timestamps cannot hide audio. WAV: data size | 422 `too_long` / `too_short` |
+| 12 | Silence never sent to Sarvam: WAV by loudness; WebM by Opus packet density (≥ 95 % of packets ≤ 0.25 bytes/ms; Chrome writes 8-byte packets for silence) | 422 `no_speech` |
+| 13 | Same key + same audio + same `meta` → stored answer replayed (60 s), no second Sarvam call. Anything else under that key refused, with no transcript | 422 `idempotency_key_reused` |
+| 14 | Sarvam `saaras:v4`, `codemix`, 20 s timeout; gold key-word list (`keyterms`) only if `STT_KEYTERMS=true` | see below |
+| 15 | Filler-only transcript (Sarvam returned "हाँ।" for 3 s of silence) | 422 `no_speech` |
+
+| Sarvam result | Worker answer |
+| --- | --- |
+| transcript | 200 |
+| empty / filler-only transcript | 422 `no_speech` |
+| 400 / 413 / 422 | 422 `audio_rejected` |
+| 429 | 429 `rate_limited` + `Retry-After: 60` |
+| 401 / 403 / bad JSON / other errors | 502 `provider_error` (details never shown) |
+| no answer / network down | 504 `timeout` |
+| no key on server | 503 `provider_not_configured` |
+| any unexpected crash | 500 `internal` (no details) |
+
+## What these controls do *not* guarantee
+
+- **Rate limit and duplicate protection live in memory per Worker instance.** Cloudflare can run several instances or restart one, so they are best effort, not exactly-once or a hard quota. Hard backstops for C7: a spend/usage cap on the Sarvam dashboard and a Cloudflare rate-limiting rule.
+- **CORS is not security.** Scripts and curl ignore it; the demo token is the access control.
+- **Privacy:** the worker never keeps audio. It holds the JSON answer (including the transcript) **in memory for up to 60 seconds** so a retry gets the same answer; it is not written to disk or a database, and it disappears when the instance restarts. Sarvam's own retention and logging are **not yet verified**.
+- **Silence detection** catches digital or near-digital silence only. A noisy shop is not "silent", and Sarvam may still turn noise into a word or number. That is why every value must be confirmed on screen (C9); the worker never confirms anything.
+- **Kill switch and token are checked before any cached answer is served.**
+- **Duration** is read from WebM block timestamps. A file can still contain audio the parser does not see only if it is malformed, in which case it is refused.
+- iPhone Safari records MP4/AAC, which is refused by design (demo phones are Android).
+
+## Run
+
+```bash
+cd worker
+npm install
+npm test            # 238 tests, all with a fake Sarvam (no network)
+npm run typecheck
+cp .dev.vars.example .dev.vars   # fill in locally; never commit or paste keys
+npm run dev         # http://localhost:8787/v1/health
+```
+
+## Laptop probe (real Sarvam calls)
+
+```bash
+node scripts/sarvam-probe.mjs check        # key works?
+node scripts/sarvam-probe.mjs roundtrip    # 7 Hindi gold sentences: TTS → STT, both modes
+node scripts/sarvam-probe.mjs negative     # wrong key, empty, garbage, silence
+node scripts/sarvam-probe.mjs stt my.m4a [hi-IN|en-IN|unknown] [codemix|transcribe]
+npm run dev   # then, in a second terminal:
+node scripts/sarvam-probe.mjs worker scripts/out/rate.wav    # through the worker, incl. a retry
+node scripts/sarvam-probe.mjs keyterms "C:\path\V12.m4a"     # with vs without the gold key-word list
+```
+
+## Real end-to-end test through the worker (your voice, real Sarvam)
+
+Two terminals in `worker/`:
+```bash
+npm run dev          # terminal 1: the worker on http://localhost:8787
+npm run recorder     # terminal 2: test page on http://localhost:5173
+```
+Open http://localhost:5173 in Chrome or Edge, allow the microphone, press **Record**, speak, press **Stop**.
+The page records exactly like the phone app will (WebM/Opus, 24 kbps, stops at 25 s), sends it with `meta` and an
+`Idempotency-Key`, and shows the answer. **Send again** must show "replayed from cache, no Sarvam call".
+Generated audio goes to `scripts/out/` (git-ignored). The key is read from `.dev.vars` and never printed.
+
+## Test fixtures
+
+`test/fixtures/` holds synthetic audio only (tones and Chrome's fake microphone), never real voices:
+`chrome-3s.webm`, `chrome-31s.webm` (real Chrome MediaRecorder output: unknown-size elements, no Duration header),
+`chrome-silence-3s.webm`, `chrome-hiss-3s.webm`, `chrome-voicelike-3s.webm` (real Chrome Opus encoder fed by WebAudio),
+`ff-silence-3s.webm`, `ff-hiss-6k.webm`, `tone-*.webm` (ffmpeg), `tone-3s.ogg`, `tone-3s.m4a` (refused formats).
+
+Deploy (C7, C's own Cloudflare account): `npx wrangler login`, `npx wrangler secret put SARVAM_API_KEY` (and `DEMO_TOKEN`, `DEMO_TOKEN_EXPIRES_AT`), set `ALLOWED_ORIGINS` to the app's HTTPS address, then `npm run deploy`.

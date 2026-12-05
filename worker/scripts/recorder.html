@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kasauti — worker test recorder (local only)</title>
+<style>
+  body { font: 16px/1.45 system-ui, sans-serif; max-width: 640px; margin: 24px auto; padding: 0 16px; color: #1d1d1f }
+  h1 { font-size: 20px; margin: 0 0 4px } .muted { color: #666; font-size: 14px }
+  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 1px solid #bbb; background: #fff; cursor: pointer; margin: 4px 4px 4px 0 }
+  button.primary { background: #8a5a00; color: #fff; border-color: #8a5a00 } button:disabled { opacity: .45; cursor: default }
+  #meter { height: 10px; background: #eee; border-radius: 5px; overflow: hidden; margin: 8px 0 } #bar { height: 100%; width: 0; background: #2e7d32 }
+  pre { background: #f6f6f6; padding: 12px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-size: 13px }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap } label { font-size: 14px }
+  .ok { color: #2e7d32 } .bad { color: #b00020 }
+</style>
+</head>
+<body>
+<h1>Worker test recorder</h1>
+<p class="muted">Records like the phone app will (Chrome, WebM/Opus, 24 kbps, stops at 25 s) and sends it to your local worker. Local testing only: synthetic quotes, no personal details.</p>
+<div class="row">
+  <label>Language <select id="lang"><option>hi-IN</option><option>en-IN</option></select></label>
+  <label>Worker <input id="url" size="30" value="http://localhost:8787"></label>
+</div>
+<div id="meter"><div id="bar"></div></div>
+<div class="row">
+  <button id="rec" class="primary">● Record</button>
+  <button id="stop" disabled>■ Stop</button>
+  <span id="time">0.0 s</span>
+</div>
+<div class="row">
+  <button id="again" disabled>Send again (same Idempotency-Key)</button>
+  <button id="newkey" disabled>Send as new request</button>
+  <a id="dl" download="recording.webm" hidden>Download .webm</a>
+</div>
+<p id="status" class="muted">Start the worker first: <code>npm run dev</code></p>
+<pre id="out"></pre>
+<script>
+const TOKEN = '__DEMO_TOKEN__'
+const $ = (id) => document.getElementById(id)
+const CROCK = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+function ulid() {
+  let t = Date.now(), h = ''
+  for (let i = 0; i < 10; i++) { h = CROCK[t % 32] + h; t = Math.floor(t / 32) }
+  const r = crypto.getRandomValues(new Uint8Array(16))
+  return h + [...r].map((x) => CROCK[x % 32]).join('')
+}
+let rec, chunks, blob, key, meta, t0, timer, stream, ctx, peak = 0
+$('rec').onclick = async () => {
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }) }
+  catch (e) { $('status').textContent = 'Microphone blocked: ' + e.message; return }
+  ctx = new AudioContext(); const an = ctx.createAnalyser(); an.fftSize = 1024
+  ctx.createMediaStreamSource(stream).connect(an); const buf = new Float32Array(an.fftSize); peak = 0
+  const mime = 'audio/webm;codecs=opus'
+  if (!MediaRecorder.isTypeSupported(mime)) { $('status').textContent = 'This browser cannot record WebM/Opus. Use Chrome or Edge.'; return }
+  rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 24000 }); chunks = []
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data)
+  rec.onstop = onStop
+  rec.start(1000); t0 = performance.now()
+  $('rec').disabled = true; $('stop').disabled = false; $('again').disabled = $('newkey').disabled = true; $('out').textContent = ''
+  timer = setInterval(() => {
+    const s = (performance.now() - t0) / 1000; $('time').textContent = s.toFixed(1) + ' s'
+    an.getFloatTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v)); peak = Math.max(peak, m)
+    $('bar').style.width = Math.min(100, m * 300) + '%'
+    if (s >= 25) rec.stop()
+  }, 100)
+  $('status').textContent = 'Recording… (auto-stops at 25 s)'
+}
+$('stop').onclick = () => rec && rec.state === 'recording' && rec.stop()
+async function onStop() {
+  clearInterval(timer); stream.getTracks().forEach((t) => t.stop()); ctx.close()
+  $('rec').disabled = false; $('stop').disabled = true; $('bar').style.width = '0'
+  blob = new Blob(chunks, { type: 'audio/webm' })
+  $('dl').href = URL.createObjectURL(blob); $('dl').hidden = false
+  key = ulid(); meta = { lang: $('lang').value, consentId: ulid(), docRev: 1, clientVersion: 'recorder' }
+  const note = peak < 0.02 ? ' — microphone level was very low (the app will warn before sending)' : ''
+  $('status').textContent = `Recorded ${(blob.size / 1024).toFixed(1)} KB, peak level ${peak.toFixed(2)}${note}`
+  await send()
+  $('again').disabled = $('newkey').disabled = false
+}
+async function send() {
+  const form = new FormData()
+  form.append('audio', blob, 'recording.webm')
+  form.append('meta', JSON.stringify(meta))
+  const t = performance.now()
+  try {
+    const r = await fetch($('url').value.replace(/\/$/, '') + '/v1/extract/audio', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Idempotency-Key': key }, body: form })
+    const ms = Math.round(performance.now() - t)
+    const replay = r.headers.get('Idempotent-Replay') ? ' (replayed from cache, no Sarvam call)' : ''
+    const text = await r.text()
+    $('out').innerHTML = `<b class="${r.ok ? 'ok' : 'bad'}">HTTP ${r.status}</b> in ${ms} ms${replay}\n` + text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c])
+  } catch (e) {
+    $('out').innerHTML = `<b class="bad">Could not reach the worker</b>: ${e.message}. Is <code>npm run dev</code> running?`
+  }
+}
+$('again').onclick = send
+$('newkey').onclick = () => { key = ulid(); send() }
+</script>
+</body>
+</html>

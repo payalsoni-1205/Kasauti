@@ -1,0 +1,9 @@
+name = "kasauti-worker"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Kill switch: "true" only during demos. Anything else makes extraction return 503.
+EXTRACTION_ENABLED = "false"
+# Comma-separated web app origins allowed to call this service.
+ALLOWED_ORIGINS = "http://localhost:5173"
