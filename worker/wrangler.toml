@@ -5,7 +5,7 @@ logpush = false
 
 [vars]
 # Kill switch: "true" only during demos. Anything else makes extraction return 503.
-EXTRACTION_ENABLED = "false"
+EXTRACTION_ENABLED = "true"
 # Comma-separated web app origins allowed to call this service.
 ALLOWED_ORIGINS = "https://kasauti-ochre.vercel.app"
 # Gold key-word list for Sarvam. Live A/B (5 Dec): "Priority पता नहीं है" → "शुद्धता पता नहीं है" with it on.
