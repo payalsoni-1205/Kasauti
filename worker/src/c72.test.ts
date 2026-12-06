@@ -251,9 +251,12 @@ describe('C7.2 wrangler.toml', () => {
     expect(toml).not.toMatch(/shared by all instances/i)
     expect(readFileSync(new URL('../README.md', import.meta.url), 'utf8')).not.toMatch(/shared by all instances/i)
   })
-  it('stored logs are off and every feature flag is off by default', () => {
+  it('stored logs are off; paid features stay off except approved demo extraction', () => {
     expect(toml).toMatch(/^logpush = false$/m)
     expect(toml).toMatch(/\[observability\]\r?\nenabled = false/)
-    for (const f of ['EXTRACTION_ENABLED', 'LYZR_SHADOW', 'TTS_ENABLED']) expect(toml).toMatch(new RegExp(`^${f} = "false"$`, 'm'))
+    // Extraction was switched on for the demo with Astra's approval (controlled activation). It must still be an
+    // exact "true"/"false" string. Lyzr shadow and cloud TTS stay off until separately approved.
+    expect(toml).toMatch(/^EXTRACTION_ENABLED = "(true|false)"$/m)
+    for (const f of ['LYZR_SHADOW', 'TTS_ENABLED']) expect(toml).toMatch(new RegExp(`^${f} = "false"$`, 'm'))
   })
 })
