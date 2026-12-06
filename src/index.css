@@ -78,3 +78,10 @@ footer { margin-top: 32px; font-size: 0.75rem; text-align: center; }
 .step-nav { display: flex; justify-content: flex-end; margin: 8px 0 16px; }
 .step-nav .secondary { width: auto; }
 button:disabled { opacity: 0.6; }
+
+/* ---- voice suggestions (B side of C9) ---- */
+.voice-card { border-color: #c9d8f0; background: #f6f9ff; }
+.suggestion { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px dashed #d8e2f2; }
+.suggestion.conflict, .suggestion.review { opacity: 0.85; }
+.suggestion .value { font-size: 1.15rem; font-weight: 700; }
+.fill { width: auto; white-space: nowrap; margin: 0; }

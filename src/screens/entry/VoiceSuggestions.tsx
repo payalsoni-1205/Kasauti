@@ -1,0 +1,94 @@
+import { useState } from 'react'
+import { materialFields, type Command, type ExchangeDoc } from '../../store'
+import { latestDrafts, planFill, REFUSAL_TEXT, type VoiceDraft } from './drafts'
+import { formatIndian, numberToWords, type Lang } from './numbers'
+import type { SendResult } from './useExchange'
+
+/** Which confirm field(s) a draft may belong to. Supplied by C's module (`matchFields`) through EntryScreen. */
+export type MatchDraft = (draft: VoiceDraft, doc: ExchangeDoc) => string[]
+
+const T = (lang: Lang, en: string, hi: string) => (lang === 'hi' ? hi : en)
+const UNIT = { grams: 'grams', rupees: 'rupees', ppt: 'ppt', pct: 'pct' } as const
+
+/**
+ * The newest voice drafts, next to the fields they may fill.
+ * - ready + one field: "Fill" (or "Replace X with Y" when a value is there).
+ * - ready + several fields: "Which piece?" then Fill.
+ * - no field: "Add this first".
+ * - conflict / review: reasons only, never a button.
+ * A fill never confirms: the value then waits, unconfirmed, in the list below.
+ */
+export function VoiceSuggestions({ doc, send, busy, lang, match, issueText }: {
+  doc: ExchangeDoc
+  send: (c: Command) => Promise<SendResult>
+  busy: boolean
+  lang: Lang
+  match: MatchDraft
+  issueText?: (code: string, lang: Lang) => string
+}) {
+  const [fills, setFills] = useState<{ setId: string; n: number }>({ setId: '', n: 0 })
+  const [picked, setPicked] = useState<Record<string, string>>({})
+  const [error, setError] = useState<string | null>(null)
+  const set = doc.drafts.at(-1)
+  const fillsDone = set && fills.setId === set.id ? fills.n : 0
+  const latest = latestDrafts(doc, fillsDone)
+  if (!latest || latest.drafts.length === 0) return null
+  const labels = new Map(materialFields(doc).map((f) => [f.key, f.label[lang]]))
+
+  async function fill(cmd: Command) {
+    const r = await send(cmd)
+    if (r.ok) setFills({ setId: latest!.set.id, n: fillsDone + 1 })
+    setError(r.ok ? null : r.message)
+  }
+
+  return (
+    <section className="card voice-card" data-testid="voice-suggestions">
+      <h3>{T(lang, 'Heard from the shop (not confirmed)', 'दुकान से सुना गया (पुष्टि नहीं)')}</h3>
+      {latest.outdated && <p className="warn small" data-testid="voice-outdated">{T(lang, 'You changed things after this was heard. It can fill only empty boxes.', 'सुनने के बाद आपने बदलाव किए हैं। ये केवल ख़ाली खाने भर सकता है।')}</p>}
+      {latest.dropped > 0 && <p className="muted small">{T(lang, `${latest.dropped} unreadable suggestion(s) ignored.`, `${latest.dropped} अपठनीय सुझाव छोड़े गए।`)}</p>}
+      <ul className="list">
+        {latest.drafts.map((d) => {
+          const targets = d.status === 'ready' ? match(d, doc) : []
+          const chosen = targets.length === 1 ? targets[0] : picked[d.id]
+          const plan = chosen ? planFill(doc, d, chosen, latest.outdated) : null
+          const shown = d.unit === 'rupees' ? `₹${formatIndian(d.value)}` : `${formatIndian(d.value)}${d.unit === 'grams' ? ' g' : d.unit === 'pct' ? '%' : ''}`
+          return (
+            <li key={d.id} className={`suggestion ${d.status}`} data-testid="voice-draft" data-status={d.status} data-key={d.key}>
+              <div className="confirm-text">
+                {d.sourceText && <div className="muted small">“{d.sourceText}”</div>}
+                <div className="value">{shown}{d.key === 'quote.shop.cash' && d.direction === 'to_family' ? T(lang, ' to the family', ' परिवार को') : ''}</div>
+                <div className="words small">{numberToWords(d.value, lang, UNIT[d.unit])}</div>
+                {d.status !== 'ready' && (
+                  <div className="warn small" data-testid="voice-draft-reason">
+                    {d.status === 'conflict' ? T(lang, 'Conflicting values: check with the shop and type it.', 'अलग-अलग मान: दुकान से पूछकर ख़ुद लिखें।') : T(lang, 'Needs checking: type it if right.', 'जाँच ज़रूरी: सही हो तो ख़ुद लिखें।')}
+                    {(d.issues ?? []).length > 0 && <> ({(d.issues ?? []).map((c) => (issueText ? issueText(c, lang) : c)).join(', ')})</>}
+                  </div>
+                )}
+                {d.status === 'ready' && targets.length === 0 && <div className="warn small">{REFUSAL_TEXT.no_field[lang]}</div>}
+                {d.status === 'ready' && targets.length > 1 && (
+                  <label className="field inline small">
+                    {T(lang, 'Which piece?', 'कौन सा गहना?')}
+                    <select value={picked[d.id] ?? ''} onChange={(e) => setPicked({ ...picked, [d.id]: e.target.value })} data-testid="voice-pick">
+                      <option value="">—</option>
+                      {targets.map((k) => (
+                        <option key={k} value={k}>{labels.get(k) ?? k}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {plan && !plan.ok && plan.reason !== 'not_ready' && <div className="muted small">{REFUSAL_TEXT[plan.reason][lang]}</div>}
+              </div>
+              {plan?.ok && (
+                <button type="button" className="secondary fill" disabled={busy} onClick={() => void fill(plan.cmd)} data-testid="voice-fill">
+                  {plan.replaces ? T(lang, `Replace ${plan.current} with ${d.value}`, `${plan.current} की जगह ${d.value} भरें`) : T(lang, 'Fill', 'भरें')}
+                </button>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {error && <p className="error">{error}</p>}
+      <p className="muted small">{T(lang, 'Filled values still need your confirmation below.', 'भरे गए मानों की पुष्टि नीचे ज़रूर करें।')}</p>
+    </section>
+  )
+}
