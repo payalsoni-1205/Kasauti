@@ -3,32 +3,18 @@ import { ulid } from 'ulid'
 import type { Command, ExchangeDoc } from '../store'
 import { formatIndian, numberToWords } from '../screens/entry/numbers'
 import type { SendResult } from '../screens/entry/useExchange'
-import { createVoiceClient, DEFAULT_VOICE_API_URL, type ApiResult, type VoiceClient, type VoiceDraft, type VoiceLang, type VoiceResult } from './api'
+import type { ApiResult, VoiceClient, VoiceDraft, VoiceLang, VoiceResult } from './api'
+import { cloudSpeechConsent, voiceDefaults } from './defaults'
 import { ISSUE_TEXT, KEY_LABEL, matchFields, STATUS_TEXT, toDraftSet } from './adapter'
 import { DEMO_IDS, demoLabel, demoResult, type VoiceMode } from './demo'
 import { browserRecorderEnv, canRecord, MAX_RECORD_MS, RECORD_ERROR_TEXT, startRecording, type Recording, type RecorderEnv } from './recorder'
 import { browserSpeakEnv, speak, type SpeakEnv } from './speak'
-import { createTokenStore, type TokenStore } from './token'
+import type { TokenStore } from './token'
 
 type Lang = 'hi' | 'en'
 type Phase = { k: 'idle' } | { k: 'recording' } | { k: 'sending' } | { k: 'result'; r: VoiceResult; sample: boolean } | { k: 'error'; message: string }
 
 const T = (lang: Lang, en: string, hi: string) => (lang === 'hi' ? hi : en)
-
-// One per page load: the code lives in memory (and sessionStorage only if asked), not in React state.
-let defaultTokens: TokenStore | null = null
-let defaultClient: VoiceClient | null = null
-function defaults() {
-  defaultTokens ??= createTokenStore()
-  const tokens = defaultTokens
-  defaultClient ??= createVoiceClient({
-    baseUrl: (import.meta.env.VITE_VOICE_API_URL as string | undefined) || DEFAULT_VOICE_API_URL,
-    getToken: () => tokens.get(),
-    newKey: () => ulid(),
-    clientVersion: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : undefined,
-  })
-  return { tokens, client: defaultClient }
-}
 
 export interface VoicePanelProps {
   doc: ExchangeDoc
@@ -50,7 +36,7 @@ export interface VoicePanelProps {
  */
 export function VoicePanel(props: VoicePanelProps) {
   const { doc, send, busy, lang } = props
-  const d = defaults()
+  const d = voiceDefaults()
   const tokens = props.tokens ?? d.tokens
   const client = props.client ?? d.client
   const [recEnv] = useState<RecorderEnv>(() => props.recorderEnv ?? browserRecorderEnv())
@@ -62,7 +48,11 @@ export function VoicePanel(props: VoicePanelProps) {
   const [remember, setRemember] = useState(false)
   const [voiceLang, setVoiceLang] = useState<VoiceLang>(doc.lang === 'en' ? 'en-IN' : 'hi-IN')
   const [consentId, setConsentId] = useState<string | null>(null)
-  const [cloudSpeech, setCloudSpeech] = useState(false)
+  const [cloudSpeech, setCloudSpeechState] = useState(cloudSpeechConsent.get())
+  const setCloudSpeech = (v: boolean) => {
+    cloudSpeechConsent.set(v)
+    setCloudSpeechState(v)
+  }
   const [typed, setTyped] = useState('')
   const [phase, setPhase] = useState<Phase>({ k: 'idle' })
   const [note, setNote] = useState<string | null>(null)

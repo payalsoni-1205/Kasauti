@@ -3,6 +3,7 @@
  * cases, the real default logger, non-refundable audio ingress, mutation runs in a disposable copy.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as nodeFs from 'node:fs'
 import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,6 +66,18 @@ describe('Finding 1 — secret scan', () => {
       expect(process.platform).toBe('win32')
     }
     expect(check(join(d, 'no-such-dir'), { env }).code).toBe(2)
+  })
+  it('a file that cannot be read → INCOMPLETE, on every OS (no symlink needed)', () => {
+    const env = { SARVAM_API_KEY: SARVAM, LYZR_API_KEY: LYZR, DEMO_TOKEN: TOKEN }
+    const d = tmp(); writeFileSync(join(d, 'a.js'), 'ok'); writeFileSync(join(d, 'locked.js'), 'ok')
+    mkdirSync(join(d, 'sub')); writeFileSync(join(d, 'sub', 'b.js'), 'ok')
+    const fs = { ...nodeFs, readFileSync: (p: string, e: BufferEncoding) => { if (p.endsWith('locked.js')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return nodeFs.readFileSync(p, e) } }
+    expect(check(d, { env, fs })).toEqual({ code: 2, lines: ['INCOMPLETE: could not read locked.js'] })
+    const noDir = { ...nodeFs, readdirSync: (p: string) => { if (p.endsWith('sub')) throw new Error('EACCES'); return nodeFs.readdirSync(p) } }
+    expect(check(d, { env, fs: noDir })).toEqual({ code: 2, lines: [`INCOMPLETE: could not read sub`] })
+    // A secret in a readable file still wins over an unreadable one: exit 1, not 2.
+    writeFileSync(join(d, 'leak.js'), `x=${SARVAM}`)
+    expect(check(d, { env, fs }).code).toBe(1)
   })
 })
 

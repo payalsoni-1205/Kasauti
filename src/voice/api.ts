@@ -176,7 +176,12 @@ export function createVoiceClient(opts: VoiceClientOptions) {
   }
 
   return {
-    /** Sends one recording. A network failure is retried once with the same Idempotency-Key, so it is never paid twice. */
+    /**
+     * Sends one recording. A network failure is retried once with the SAME Idempotency-Key, so the
+     * worker can replay its first answer instead of calling Sarvam again. Limits: the worker keeps keys
+     * in memory per instance, so a retry that reaches a different or restarted instance can still be
+     * transcribed (and billed) twice. This lowers the risk; it is not exactly-once billing.
+     */
     async extractAudio(audio: Blob, meta: { lang: VoiceLang; docRev: number; consentId: string }): Promise<ApiResult<VoiceResult>> {
       const key = opts.newKey()
       const metaJson = JSON.stringify({ lang: meta.lang, consentId: meta.consentId, docRev: meta.docRev, ...(opts.clientVersion ? { clientVersion: opts.clientVersion } : {}) })

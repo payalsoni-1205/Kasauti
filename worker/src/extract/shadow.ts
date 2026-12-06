@@ -47,8 +47,10 @@ export async function lyzrShadow(env: Env, transcript: string, requestId: string
   const lyzrMap = new Map(r.mappings.map((a) => [a.candidateId, a.fieldId]))
   for (const c of cands) {
     const a = ruleMap.get(c.id), b = lyzrMap.get(c.id)
-    if (a && b) a === b ? base.agree++ : base.differ++
-    else if (b) base.lyzrOnly++
+    if (a && b) {
+      if (a === b) base.agree++
+      else base.differ++
+    } else if (b) base.lyzrOnly++
     else if (a) base.rulesOnly++
   }
   const built = buildDrafts(p, r.mappings, 'lyzr')

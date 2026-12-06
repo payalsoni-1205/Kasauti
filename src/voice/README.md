@@ -12,11 +12,20 @@ Owned by C. B mounts it; nothing in `src/store` or `src/screens` is changed by t
 - **Live mode**: the demo code is typed in (password field), kept in memory, and only kept in
   `sessionStorage` if "remember until this tab closes" is ticked. "Forget demo code" clears both.
   The code is sent only in the `Authorization` header.
-- **Recording**: WebM/Opus only, stops at 25 s, ≈100 KB. Browsers that can only make MP4 (older
-  iPhone Safari) are told to type or use Chrome. Recording needs the family's consent box ticked;
+- **Recording**: WebM/Opus only, stops at 25 s, ≈100 KB. Support is detected with
+  `MediaRecorder.isTypeSupported`, never guessed from the browser name. A browser that cannot make WebM
+  (some iPhone Safari versions make only MP4) gets manual entry and the demo samples; no browser switch is promised. Recording needs the family's consent box ticked;
   un-ticking it, switching to demo or forgetting the code throws the recording away unsent.
 - **Read-aloud**: the phone's own voice first. The cloud voice (`/v1/tts`) only if the phone has no voice
   for that language and the family ticked "read aloud from the internet".
+
+- **Uploads and retries**: a network failure is retried once with the same `Idempotency-Key`, so the
+  worker can replay instead of calling Sarvam again. The worker keeps keys in memory per instance, so this
+  lowers the risk of a double charge; it is not exactly-once billing.
+- **Precision**: a draft's `value` is the normalised number (`18.45`); `sourceText` keeps the words as heard
+  (`18.450 ग्राम`). Whether the trailing zero should become part of the stored value is A's contract decision.
+- **ReadAloud (C8)**: reads A's breakdown sentences. "Read all" uses only the phone's voice; if the phone has
+  none, per-line buttons appear, which use the cloud voice only with the family's consent.
 
 ## Mounting (B)
 
@@ -35,6 +44,14 @@ B reads `doc.drafts.at(-1)` and, for each draft, `matchFields(draft, doc)` from 
 - none → "add this piece or term first".
 
 Only `status: 'ready'` drafts may be offered as a one-tap fill; `conflict` and `review` are shown with their reasons, never filled.
+
+### Breakdown read-aloud (A / B)
+
+```tsx
+import { ReadAloud } from '../../voice'
+// in BreakdownScreen, after `const e = explain(b, doc, lang)`:
+{isOn('VOICE') && <ReadAloud texts={e.lines.map((l) => l.speech)} lang={lang} />}
+```
 
 ## Settings
 

@@ -59,6 +59,7 @@ export async function speak(
   lang: VoiceLang,
   env: SpeakEnv,
   cloud: { consented: boolean; tts?: (text: string, lang: VoiceLang) => Promise<ApiResult<Blob>> },
+  opts: { queue?: boolean; phoneOnly?: boolean } = {},
 ): Promise<SpeakOutcome> {
   const t = text.trim()
   if (!t) return 'unavailable'
@@ -76,14 +77,38 @@ export async function speak(
       u.lang = v.lang
       u.voice = v as SpeechSynthesisVoice
       u.rate = 0.9
-      synth.cancel()
+      if (!opts.queue) synth.cancel()
       synth.speak(u)
       return 'phone'
     }
   }
-  if (!cloud.tts || !env.play) return 'unavailable'
+  if (opts.phoneOnly || !cloud.tts || !env.play) return 'unavailable'
   if (!cloud.consented) return 'needs_consent'
   const r = await cloud.tts(t, lang)
   if (!r.ok) return 'unavailable'
   return (await env.play(r.value)) ? 'cloud' : 'unavailable'
+}
+
+/** Stops phone speech now (cloud audio ends by itself; clips are one line long). */
+export function stopSpeaking(env: SpeakEnv): void {
+  try {
+    env.synth?.cancel()
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Reads several sentences in order on the phone's own voice. Never uses the cloud: a whole
+ * breakdown would be many paid clips. Returns 'phone', or 'unavailable' (then read line by line).
+ */
+export async function speakAll(texts: string[], lang: VoiceLang, env: SpeakEnv): Promise<SpeakOutcome> {
+  const list = texts.map((t) => t.trim()).filter(Boolean)
+  if (list.length === 0) return 'unavailable'
+  stopSpeaking(env)
+  for (const t of list) {
+    const r = await speak(t, lang, env, { consented: false }, { queue: true, phoneOnly: true })
+    if (r !== 'phone') return 'unavailable'
+  }
+  return 'phone'
 }

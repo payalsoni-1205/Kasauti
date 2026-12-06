@@ -46,18 +46,19 @@ export function collectSecrets({ devVarsPath, env = {} } = {}) {
 const forms = (v) => [v, Buffer.from(v).toString('base64').replace(/=+$/, ''), encodeURIComponent(v)]
 
 /** Findings as { file, what } (never the secret), plus files that could not be read. */
-export function scan(dir, secrets) {
+/** `fs` is only swapped in tests, so the unreadable-file path is covered on every OS (Windows cannot always make symlinks). */
+export function scan(dir, secrets, fs = { readFileSync, readdirSync, lstatSync, statSync }) {
   const findings = [], unreadable = []
   const walk = (d) => {
     let entries
-    try { entries = readdirSync(d) } catch { unreadable.push(relative(dir, d) || '.'); return }
+    try { entries = fs.readdirSync(d) } catch { unreadable.push(relative(dir, d) || '.'); return }
     for (const e of entries) {
       const p = join(d, e)
       let st
-      try { st = lstatSync(p).isSymbolicLink() ? statSync(p) : lstatSync(p) } catch { unreadable.push(relative(dir, p)); continue }
+      try { st = fs.lstatSync(p).isSymbolicLink() ? fs.statSync(p) : fs.lstatSync(p) } catch { unreadable.push(relative(dir, p)); continue }
       if (st.isDirectory()) { if (e !== 'node_modules') walk(p); continue }
       let text
-      try { text = readFileSync(p, 'latin1') } catch { unreadable.push(relative(dir, p)); continue }
+      try { text = fs.readFileSync(p, 'latin1') } catch { unreadable.push(relative(dir, p)); continue }
       for (const s of secrets) if (forms(s.value).some((f) => f.length >= MIN_LEN && text.includes(f))) findings.push({ file: relative(dir, p), what: s.name })
       for (const g of GENERIC) if (g.test(text)) findings.push({ file: relative(dir, p), what: `pattern ${g.source.slice(0, 20)}…` })
     }
@@ -67,10 +68,10 @@ export function scan(dir, secrets) {
 }
 
 /** Full check, as the CLI runs it. */
-export function check(dir, { devVarsPath, env } = {}) {
+export function check(dir, { devVarsPath, env, fs } = {}) {
   if (!existsSync(dir)) return { code: 2, lines: [`INCOMPLETE: folder not found: ${dir}`] }
   const { secrets, missing } = collectSecrets({ devVarsPath, env })
-  const { findings, unreadable } = scan(dir, secrets)
+  const { findings, unreadable } = scan(dir, secrets, fs)
   const lines = findings.map((f) => `✗ ${f.what} found in ${f.file}`)
   if (findings.length) return { code: 1, lines }
   const gaps = [...missing.map((n) => `no value known for ${n} (set it in .dev.vars or the environment)`), ...unreadable.map((f) => `could not read ${f}`)]

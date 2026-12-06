@@ -4,7 +4,8 @@
  * The worker accepts only WebM/Opus (or PCM WAV), at most 30 s and 256 KB.
  * The app stops at 25 s and records at 32 kbit/s (≈100 KB for 25 s), so a full
  * recording always fits. A browser that cannot record WebM (older iPhone Safari
- * makes MP4) gets "type instead", never a file the worker will refuse.
+ * makes MP4) gets "type instead", never a file the worker will refuse. Support is detected
+ * with MediaRecorder.isTypeSupported, never guessed from the browser name.
  */
 export const MAX_RECORD_MS = 25_000
 export const MIN_RECORD_MS = 700
@@ -29,7 +30,7 @@ export function pickMimeType(isTypeSupported: ((t: string) => boolean) | undefin
 export type RecordError = 'unsupported' | 'mic_denied' | 'mic_unavailable' | 'too_short' | 'too_large' | 'failed'
 
 export const RECORD_ERROR_TEXT: Record<RecordError, { en: string; hi: string }> = {
-  unsupported: { en: 'This browser cannot record voice for Kasauti. Please type the values (or use Chrome).', hi: 'यह ब्राउज़र आवाज़ रिकॉर्ड नहीं कर सकता। कृपया मान टाइप करें (या Chrome इस्तेमाल करें)।' },
+  unsupported: { en: 'This browser cannot record voice in a format Kasauti accepts. Please type the values, or try the demo samples.', hi: 'यह ब्राउज़र Kasauti के लायक आवाज़ रिकॉर्ड नहीं कर सकता। कृपया मान टाइप करें, या डेमो नमूने देखें।' },
   mic_denied: { en: 'Microphone permission was not given. You can type the values instead.', hi: 'माइक की अनुमति नहीं मिली। आप मान टाइप कर सकते हैं।' },
   mic_unavailable: { en: 'No microphone found. Please type the values.', hi: 'माइक नहीं मिला। कृपया मान टाइप करें।' },
   too_short: { en: 'Recording too short. Speak, then tap Stop.', hi: 'रिकॉर्डिंग बहुत छोटी है। बोलिए, फिर रोकें दबाइए।' },
