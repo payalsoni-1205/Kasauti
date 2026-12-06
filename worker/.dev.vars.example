@@ -1,0 +1,16 @@
+# Copy to .dev.vars for local runs. Never commit .dev.vars, never paste keys in chat.
+# For the deployed worker use: npx wrangler secret put <NAME>
+SARVAM_API_KEY=
+LYZR_API_KEY=
+LYZR_AGENT_ID=
+# Any random string of 16+ characters. The app sends it as "Authorization: Bearer <token>".
+DEMO_TOKEN=
+DEMO_TOKEN_EXPIRES_AT=2026-12-31T23:59:59+05:30
+# Local only: overrides the "false" in wrangler.toml so you can test extraction.
+EXTRACTION_ENABLED=true
+# Gold key-word list for Sarvam (on by default in wrangler.toml; set false here to compare).
+# STT_KEYTERMS=true
+# C4.3 shadow mode (local): true calls Lyzr after each answer and prints a metrics line. Uses Lyzr credits.
+# LYZR_SHADOW=true
+# C6 read-aloud (local): true turns on /v1/tts. TTS_MAX_PER_HOUR (default 60) caps new sentences per hour.
+# TTS_ENABLED=true

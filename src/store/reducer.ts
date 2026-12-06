@@ -8,8 +8,9 @@
  * Day 1 covers editing an open quote. Accept / revise / termsHash / events
  * arrive tomorrow (task b/2-b1) and slot into the same switch.
  */
-import { materialFields } from './fields'
-import type { DraftSet, ExchangeDoc, NewPieceQuote, OldGoldQuote, Piece, QuoteVersion, RateSnapshot, Role } from './types'
+import { confirmationState, materialFields, missingForBreakdown } from './fields'
+import { termsText } from '../records/seal'
+import type { DraftSet, ExchangeDoc, ExchangeEvent, NewPieceQuote, OldGoldQuote, Piece, QuoteVersion, RateSnapshot, Role } from './types'
 
 export type QuotePatch = Partial<Pick<QuoteVersion, 'oldGold' | 'newPieces' | 'gst' | 'otherCharges' | 'shopQuoted'>>
 
@@ -25,6 +26,12 @@ export type Command =
   /** `value` must equal the field's current value, so a confirm made on a screen showing an old value fails. */
   | { type: 'confirmField'; key: string; value: string; by: Role }
   | { type: 'unconfirmField'; key: string }
+  /** Accept version n: freezes it with its seal. `terms`/`termsHash` come from records/prepareSeal; the repository re-checks the hash. */
+  | { type: 'accept'; n: number; terms: string; termsHash: string; by: Role; eventId: string }
+  /** After acceptance: start version n+1 as an editable copy. The accepted version stays frozen. */
+  | { type: 'reviseQuote' }
+  /** Custody, payments, jeweller acknowledgement, walk-away (task 3-B1). */
+  | { type: 'recordEvent'; event: ExchangeEvent }
 
 export type Rejection = { ok: false; code: RejectCode; message: string }
 export type Applied = { ok: true; doc: ExchangeDoc }
@@ -39,6 +46,12 @@ export type RejectCode =
   | 'stale_draft'
   | 'field_not_found'
   | 'field_changed'
+  | 'not_ready_to_accept'
+  | 'seal_mismatch'
+  | 'already_accepted'
+  | 'not_accepted'
+  | 'duplicate_event'
+  | 'event_not_allowed'
 
 const reject = (code: RejectCode, message: string): Rejection => ({ ok: false, code, message })
 
@@ -172,6 +185,68 @@ function applyRaw(doc: ExchangeDoc, cmd: Command, ctx: ApplyContext): Applied | 
       if (field.value !== cmd.value) return reject('field_changed', 'this value changed after it was shown; check it again')
       const others = doc.confirmations.filter((c) => c.key !== cmd.key)
       return { ok: true, doc: { ...doc, confirmations: [...others, { key: cmd.key, value: cmd.value, at: ctx.now, by: cmd.by }] } }
+    }
+
+    case 'accept': {
+      const v = latestVersion(doc)
+      if (!v || v.n !== cmd.n) return reject('version_not_latest', `version ${cmd.n} is not the latest`)
+      if (v.termsHash !== null) return reject('already_accepted', `version ${cmd.n} is already accepted`)
+      if (!confirmationState(doc).all || missingForBreakdown(doc).length > 0) return reject('not_ready_to_accept', 'every value must be entered and confirmed first')
+      // The seal must be exactly the terms as they are now (the hash itself is checked by the repository).
+      if (cmd.terms !== termsText(doc, cmd.n)) return reject('seal_mismatch', 'the terms changed after the seal was made; try again')
+      if (doc.events.some((e) => e.id === cmd.eventId)) return reject('duplicate_event', 'already recorded')
+      const sealedV = { ...v, termsHash: cmd.termsHash, sealed: { terms: cmd.terms } }
+      const event: ExchangeEvent = { id: cmd.eventId, at: ctx.now, type: 'accepted', n: v.n, termsHash: cmd.termsHash, by: cmd.by }
+      return { ok: true, doc: { ...doc, versions: [...doc.versions.slice(0, -1), sealedV], events: [...doc.events, event] } }
+    }
+
+    case 'reviseQuote': {
+      const v = latestVersion(doc)
+      if (!v || v.termsHash === null) return reject('not_accepted', 'the latest version is still open; edit it directly')
+      const next: QuoteVersion = { ...v, n: v.n + 1, parentN: v.n, createdAt: ctx.now, termsHash: null, sealed: null }
+      return { ok: true, doc: { ...doc, versions: [...doc.versions, next] } }
+    }
+
+    case 'recordEvent': {
+      const e = cmd.event
+      if (doc.events.some((x) => x.id === e.id)) return reject('duplicate_event', 'already recorded')
+      const v = latestVersion(doc)
+      const acceptedLatest = !!v && v.termsHash !== null && doc.events.some((x) => x.type === 'accepted' && x.n === v.n)
+      const notAllowed = (m: string) => reject('event_not_allowed', m)
+      switch (e.type) {
+        case 'accepted':
+          return notAllowed('use accept')
+        case 'jeweller_ack': {
+          const tv = doc.versions.find((x) => x.n === e.n)
+          if (!tv || tv.termsHash === null) return notAllowed('that version is not accepted')
+          if (v!.n !== e.n) return notAllowed('a newer version exists')
+          if (e.termsHash !== tv.termsHash) return notAllowed('the jeweller saw different terms') // INV-5
+          break
+        }
+        case 'surrendered': {
+          if (!acceptedLatest) return notAllowed('accept the terms before handing over gold') // INV-11
+          if (!e.pieceIds.length || e.pieceIds.some((id) => doc.pieces.find((p) => p.id === id)?.side !== 'old')) return notAllowed('only old pieces are handed over')
+          break
+        }
+        case 'inspected':
+        case 'test_consented':
+          if (!e.pieceIds.length || e.pieceIds.some((id) => !doc.pieces.some((p) => p.id === id))) return notAllowed('unknown piece')
+          break
+        case 'payment':
+          if (e.kind === 'final') {
+            if (!acceptedLatest || e.n !== v!.n) return notAllowed('the final payment needs the accepted latest version')
+            if (doc.events.some((x) => x.type === 'payment' && x.kind === 'final' && x.n === e.n)) return notAllowed('the final payment is already recorded')
+          }
+          break
+        case 'walked_away': {
+          if (doc.events.some((x) => x.type === 'walked_away')) return notAllowed('already recorded')
+          const old = doc.pieces.filter((p) => p.side === 'old').map((p) => p.id)
+          const given = new Set(doc.events.flatMap((x) => (x.type === 'surrendered' ? x.pieceIds : [])))
+          if (old.length > 0 && old.every((id) => given.has(id))) return notAllowed('all old gold was already handed over')
+          break
+        }
+      }
+      return { ok: true, doc: { ...doc, events: [...doc.events, e] } }
     }
 
     case 'unconfirmField': {

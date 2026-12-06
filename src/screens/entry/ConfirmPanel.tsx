@@ -3,6 +3,7 @@ import { confirmationState, missingForBreakdown, type Command, type ExchangeDoc,
 import type { Lang } from './NumberField'
 import { formatIndian, numberToWords } from './numbers'
 import type { SendResult } from './useExchange'
+import { VoiceSuggestions, type MatchDraft } from './VoiceSuggestions'
 
 const UNIT_SHORT = { grams: { en: 'g', hi: 'ग्राम' }, rupees: { en: '₹', hi: '₹' }, ppt: { en: '', hi: '' }, pct: { en: '%', hi: '%' }, none: { en: '', hi: '' } }
 
@@ -10,7 +11,15 @@ const UNIT_SHORT = { grams: { en: 'g', hi: 'ग्राम' }, rupees: { en: '�
  * Every value that changes money, shown with its read-back in words.
  * Each must be confirmed by a person. Editing a value anywhere clears its confirmation.
  */
-export function ConfirmPanel({ doc, send, busy, lang }: { doc: ExchangeDoc; send: (c: Command) => Promise<SendResult>; busy: boolean; lang: Lang }) {
+export function ConfirmPanel({ doc, send, busy, lang, matchDraft, issueText }: {
+  doc: ExchangeDoc
+  send: (c: Command) => Promise<SendResult>
+  busy: boolean
+  lang: Lang
+  /** Voice (flag VOICE): C's matchFields. Without it, no voice suggestions are shown. */
+  matchDraft?: MatchDraft
+  issueText?: (code: string, lang: Lang) => string
+}) {
   const [by, setBy] = useState<Role>('owner')
   const [error, setError] = useState<string | null>(null)
   const s = confirmationState(doc)
@@ -24,6 +33,8 @@ export function ConfirmPanel({ doc, send, busy, lang }: { doc: ExchangeDoc; send
 
   return (
     <section>
+      {matchDraft && <VoiceSuggestions doc={doc} send={send} busy={busy} lang={lang} match={matchDraft} {...(issueText ? { issueText } : {})} />}
+
       {missing.length > 0 && (
         <div className="card warn-card" data-testid="missing">
           <strong>{lang === 'hi' ? 'अभी बाक़ी है:' : 'Still needed:'}</strong> {missing.map((m) => m[lang]).join(', ')}

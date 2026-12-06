@@ -78,3 +78,17 @@ footer { margin-top: 32px; font-size: 0.75rem; text-align: center; }
 .step-nav { display: flex; justify-content: flex-end; margin: 8px 0 16px; }
 .step-nav .secondary { width: auto; }
 button:disabled { opacity: 0.6; }
+
+/* ---- voice suggestions (B side of C9) ---- */
+.voice-card { border-color: #c9d8f0; background: #f6f9ff; }
+.suggestion { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px dashed #d8e2f2; }
+.suggestion.conflict, .suggestion.review { opacity: 0.85; }
+.suggestion .value { font-size: 1.15rem; font-weight: 700; }
+.fill { width: auto; white-space: nowrap; margin: 0; }
+
+/* ---- records (B: seal, events, export) ---- */
+.btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn-grid .secondary { margin: 0; font-size: 0.85rem; min-height: 52px; }
+.ok-text { color: var(--ok); font-weight: 700; }
+.file-btn { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 48px; box-sizing: border-box; cursor: pointer; font-size: 0.9rem; }
+code { font-size: 0.8rem; }

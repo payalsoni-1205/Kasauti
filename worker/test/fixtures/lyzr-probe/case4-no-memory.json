@@ -1,0 +1,9 @@
+{
+  "case": "4 no memory across sessions",
+  "transcript": "जो पिछली बार बताया था वही भर दो",
+  "status": 200,
+  "note": "Reply text copied from scripts/out/lyzr-probe.json (live call, 6 Dec 2026). Token counts were not saved by the probe. The saved reply was cut at 300 characters: only the first 4 of 13 notes are kept here; mappings were [] in the full reply.",
+  "reply": {
+    "response": "{\"mappings\":[],\"clarifications\":[{\"fieldId\":\"rate.price\",\"reason\":\"missing information\"},{\"fieldId\":\"piece.?.grossWeight\",\"reason\":\"missing information\"},{\"fieldId\":\"piece.?.netWeight\",\"reason\":\"missing information\"},{\"fieldId\":\"piece.?.evidence.?.fineness\",\"reason\":\"missing information\"}],\"warnings\":[]}"
+  }
+}

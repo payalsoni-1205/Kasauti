@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { repo } from '../../app/repo'
 import { newCommandId, type Command, type ExchangeDoc } from '../../store'
 
-export type SendResult = { ok: true } | { ok: false; message: string }
+/** `doc` is the saved exchange after a successful command (optional so callers/mocks may omit it). */
+export type SendResult = { ok: true; doc?: ExchangeDoc } | { ok: false; message: string }
 
 /**
  * Loads one exchange and sends commands to the store.
@@ -44,7 +45,7 @@ export function useExchange(id: string) {
           docRef.current = r.doc
           setDoc(r.doc)
           setNotice(null)
-          return { ok: true }
+          return { ok: true, doc: r.doc }
         }
         if (r.code === 'stale_rev') {
           const fresh = await repo.get(current.id)

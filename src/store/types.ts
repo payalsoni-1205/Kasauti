@@ -160,7 +160,9 @@ export const QuoteVersion = z.object({
     cash: Rupees.optional(),
     roundingNote: z.string().optional(),
   }),
-  termsHash: z.string().nullable(),
+  termsHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+  /** NEW (B, 6 Dec): the exact canonical text that termsHash seals. Set once, on acceptance. */
+  sealed: z.object({ terms: z.string().min(1) }).nullable().default(null),
 })
 export type QuoteVersion = z.infer<typeof QuoteVersion>
 

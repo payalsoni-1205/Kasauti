@@ -1,0 +1,29 @@
+{
+  "name": "kasauti-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "recorder": "node scripts/recorder-server.mjs",
+    "mutation": "node scripts/mutation-check.mjs",
+    "mutation:extract": "node scripts/mutation-extract.mjs",
+    "lyzr:probe": "node scripts/lyzr-probe.mjs",
+    "tts:check": "node scripts/tts-check.mjs",
+    "smoke": "node scripts/runtime-smoke.mjs",
+    "secret-scan": "node scripts/secret-scan.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
+  },
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0"
+  }
+}
