@@ -2,17 +2,19 @@ import { useState } from 'react'
 import { repo } from '../../app/repo'
 import { isOn } from '../../app/flags'
 import { confirmationState, latestVersion } from '../../store'
+import { BreakdownScreen } from '../breakdown/BreakdownScreen'
 import { ConfirmPanel } from './ConfirmPanel'
 import { goldenCaseCommands } from './golden'
 import { PiecesSection, RateSection, TermsSection } from './sections'
 import { useExchange } from './useExchange'
 
-type Step = 'rate' | 'pieces' | 'terms' | 'confirm'
+type Step = 'rate' | 'pieces' | 'terms' | 'confirm' | 'breakdown'
 const STEPS: { id: Step; en: string; hi: string }[] = [
   { id: 'rate', en: 'Rate', hi: 'भाव' },
   { id: 'pieces', en: 'Pieces', hi: 'गहने' },
   { id: 'terms', en: 'Terms', hi: 'शर्तें' },
   { id: 'confirm', en: 'Confirm', hi: 'पुष्टि' },
+  { id: 'breakdown', en: 'Breakdown', hi: 'हिसाब' },
 ]
 
 /** Typed entry + confirmation for one exchange (task 1-B1). */
@@ -79,9 +81,10 @@ export function EntryScreen({ id, onBack }: { id: string; onBack: () => void }) 
       {step === 'pieces' && <PiecesSection doc={doc} send={send} busy={busy} lang={lang} />}
       {step === 'terms' && <TermsSection key={`t${doc.rev}`} doc={doc} send={send} busy={busy} lang={lang} />}
       {step === 'confirm' && <ConfirmPanel doc={doc} send={send} busy={busy} lang={lang} />}
+      {step === 'breakdown' && <BreakdownScreen doc={doc} lang={lang} onConfirm={() => setStep('confirm')} />}
 
       <div className="step-nav">
-        {step !== 'confirm' && (
+        {step !== 'breakdown' && (
           <button type="button" className="secondary" onClick={() => setStep(STEPS[STEPS.findIndex((x) => x.id === step) + 1]!.id)} data-testid="next">
             {lang === 'hi' ? 'आगे →' : 'Next →'}
           </button>
