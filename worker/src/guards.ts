@@ -1,8 +1,9 @@
 /**
  * Best-effort abuse controls held in memory. Cloudflare may run several instances of the worker,
  * and an instance can restart at any time, so these limits apply per instance only.
- * They are NOT a guarantee of exactly-once processing or a hard quota; the provider spend cap
- * (Sarvam dashboard) and a Cloudflare rate-limiting rule are the hard backstops (set in C7).
+ * They are NOT a guarantee of exactly-once processing or a hard quota. C7.2 adds Cloudflare rate-limit bindings in
+ * front of paid calls (per location, eventually consistent: also not a quota). Whether the providers offer a real
+ * spending cap is checked in their dashboards; none of these layers is a verified global spending limit.
  */
 
 export const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/

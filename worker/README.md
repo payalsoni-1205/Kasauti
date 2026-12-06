@@ -27,6 +27,50 @@ current revision.)
 `{ "transcript": "...", "docRev": 7 }` → the same drafts for a typed or corrected transcript. Same gate (kill switch,
 origin, token, rate limit); no provider is called; no Idempotency-Key (deterministic).
 
+### Rate limits and spending protection (C7.2)
+Three layers. What each one really protects:
+1. **In-memory, per worker instance** (checked before any body is read): extract 6/min per client and 30/min overall;
+   TTS 20/min per client; hourly guards `TTS_MAX_PER_HOUR` (60) and `LYZR_SHADOW_MAX_PER_HOUR` (20). One instance only.
+2. **Cloudflare rate-limit bindings** (`[[ratelimits]]` in `wrangler.toml`), checked **right before every paid call**
+   (Sarvam STT, Sarvam TTS on a cache miss, Lyzr): STT 6/min per client IP and 30/min per location; TTS 20/min per
+   client and 60/min per location; Lyzr uses the extraction per-location binding under its **own key** (`lyzr:all`), so STT
+   (`stt:all`) and Lyzr each get their own 30/min counter — they do not share one allowance. Each Cloudflare location has
+   its own counters and short overshoot is possible. Cloudflare counts
+   **per location and eventually consistently** — a backstop against one phone or script, **not a global quota and
+   not a spending cap**. Keys use `CF-Connecting-IP` (set by Cloudflare), never caller-chosen ids. **Fail closed:** if
+   a binding is missing or fails, the paid call is refused (503 `protection_unavailable`). `/v1/health` reports
+   `edgeRateLimit: true` only when all four bindings are present. `/v1/extract/text` calls no provider and is not
+   edge-limited.
+3. **Provider side** (Sarvam / Lyzr dashboards): what limits exist there (hard cap vs alert only, prepaid vs postpaid)
+   must be checked in each dashboard and written down — an alert is not a cap.
+
+**CORS is not authentication.** `ALLOWED_ORIGINS` only tells browsers which site may read answers; anyone can send
+requests directly. The demo token is the access control.
+
+**Identity limits.** Rate-limit keys use the client IP: phones on the same Wi-Fi or carrier NAT share one bucket, and an
+IP is not a user identity. Fine for a closed demo; real customer use needs per-user/device authentication.
+
+**Replays.** A replayed recording costs no provider call (its in-memory hit is refunded), but every audio request —
+fresh or replay — first spends a separate non-refundable ingress allowance (20/min per client, 100/min per instance),
+because parsing, inspecting and hashing still cost CPU.
+
+**Demo token and the web app.** Sarvam and Lyzr keys exist only as Worker secrets, never in the web app. The demo
+token must not be built into the public bundle either: the operator types it once per phone (stored on that phone),
+it expires at `DEMO_TOKEN_EXPIRES_AT` (set to the demo day) and is rotated after the demo. Check a build with
+`npm run secret-scan -- ../dist`: it takes the values from `.dev.vars` or environment variables (CI), searches every file
+including source maps for each value and its base64 / URL-encoded forms, never prints them, and exits 2 (INCOMPLETE)
+if any of the three values is unknown or a file cannot be read. A clean result means "these values were not found",
+not "no leak is possible".
+
+Requirements for the app (C5): the token is never put in a URL, console log, analytics event, error message or the
+build; it is kept in memory or `sessionStorage` (not `localStorage`) with a "forget token" button; it stops working at
+`DEMO_TOKEN_EXPIRES_AT` (set to the demo day) and is replaced after each demo with `npx wrangler secret put DEMO_TOKEN`.
+
+**Logs:** `logpush = false` and `[observability] enabled = false` — Cloudflare stores no request logs or console
+lines. `npx wrangler tail` still shows live lines while someone is watching. The only console output the worker
+writes is the Lyzr shadow metric line (`console.log`, only when `LYZR_SHADOW=true`): counts and outcome codes, no
+transcript, values, reply text or keys (tested with the real default logger).
+
 ### `POST /v1/tts` (C6 read-aloud)
 `{ "text": "बासठ हज़ार पाँच सौ रुपये प्रति दस ग्राम", "lang": "hi-IN" | "en-IN" }` → `audio/wav`.
 - Own kill switch `TTS_ENABLED` (exactly `true`; `false` in `wrangler.toml`), then origin, token, rate limit (20/min per client).
@@ -73,7 +117,7 @@ Checks, in this order:
 
 ## What these controls do *not* guarantee
 
-- **Rate limit and duplicate protection live in memory per Worker instance.** Cloudflare can run several instances or restart one, so they are best effort, not exactly-once or a hard quota. Hard backstops for C7: a spend/usage cap on the Sarvam dashboard and a Cloudflare rate-limiting rule.
+- **Rate limit and duplicate protection live in memory per Worker instance.** Cloudflare can run several instances or restart one, so they are best effort, not exactly-once or a hard quota. The C7.2 Cloudflare bindings are per location and eventually consistent, so also not a quota. A real spending ceiling exists only if a provider dashboard offers a hard cap (to be verified there); otherwise the exposure is bounded only approximately.
 - **CORS is not security.** Scripts and curl ignore it; the demo token is the access control.
 - **Privacy:** the worker never keeps audio. The JSON answer (including the transcript) **can be replayed for 60 seconds** so a retry gets the same answer; after that it is never served again, but it is removed from memory **lazily** (on a later request or when the instance stops), not exactly at 60 s. It is never written to disk or a database. Sarvam's and Lyzr's own retention, deletion and training use are **not yet verified** — use synthetic recordings only, and keep `LYZR_SHADOW=false`, until they are.
 - **Silence detection** catches digital or near-digital silence only. A noisy shop is not "silent", and Sarvam may still turn noise into a word or number. That is why every value must be confirmed on screen (C9); the worker never confirms anything.
@@ -92,10 +136,12 @@ named export). Node **24 LTS** (or 22.12+) — see `.nvmrc` and `engines` in `pa
 ```bash
 cd worker
 npm install
-npm test            # 987 tests, no network
+npm test            # 1024 tests, no network
 npm run smoke       # boots the worker in the REAL Workers runtime (wrangler dev, local) and calls it; no provider calls
 npm run mutation    # C3: 57 known bugs re-introduced one at a time; each must make tests fail
-npm run mutation:extract   # C4/C6 safety rules removed one at a time; each must make tests fail
+npm run mutation:extract   # C4/C6/C7 safety rules removed one at a time; each must make tests fail
+# Both mutation runners work in a temporary COPY of the worker: src/ is only read, so an interrupted run
+# (even a forced kill) cannot leave a mutated file behind.
 npm run typecheck
 cp .dev.vars.example .dev.vars   # fill in locally; never commit or paste keys
 npm run dev         # http://localhost:8787/v1/health
@@ -136,4 +182,5 @@ Generated audio goes to `scripts/out/` (git-ignored). The key is read from `.dev
 `chrome-silence-3s.webm`, `chrome-hiss-3s.webm`, `chrome-voicelike-3s.webm` (real Chrome Opus encoder fed by WebAudio),
 `ff-silence-3s.webm`, `ff-hiss-6k.webm`, `tone-*.webm` (ffmpeg), `tone-3s.ogg`, `tone-3s.m4a` (refused formats).
 
-Deploy (C7, C's own Cloudflare account): `npx wrangler login`, `npx wrangler secret put SARVAM_API_KEY` (and `DEMO_TOKEN`, `DEMO_TOKEN_EXPIRES_AT`), set `ALLOWED_ORIGINS` to the app's HTTPS address, then `npm run deploy`.
+Deploy (C7, C's own Cloudflare account): `npx wrangler login`, `npx wrangler secret put SARVAM_API_KEY` (and `DEMO_TOKEN`, `DEMO_TOKEN_EXPIRES_AT`), `ALLOWED_ORIGINS` in `wrangler.toml` is B's app, `https://kasauti-ochre.vercel.app` (exact origin, no path or trailing slash), then `npm run deploy`.
+For local work, `worker/.dev.vars` overrides it with `ALLOWED_ORIGINS=http://localhost:5173` (that file is gitignored and never deployed).

@@ -1,17 +1,33 @@
 #!/usr/bin/env node
 // Mutation check for the C3 number parser. Each mutation re-introduces one bug that a review found.
 // A mutation counts as CAUGHT only when the test run reports failed tests (an import/compile error is an ERROR,
-// not a catch). The source file is always restored, even on Ctrl+C.
+// not a catch). Mutations are made in a temporary copy, never in src/.
 //   node scripts/mutation-check.mjs
 import { readFileSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
-const FILE = 'src/numbers/parse.ts'
-const LEX = 'src/numbers/lexicon.ts'
+/** vitest run directly with this node: no shell, no npx, Ctrl+C reaches us. */
+const VITEST = fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url))
+import { cpSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// Mutations happen in a DISPOSABLE COPY of the worker: the real files are only ever read. If this run is killed in any
+// way (even a forced kill or power loss), the real source is untouched; only a temp folder may be left behind.
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const WORK = mkdtempSync(join(tmpdir(), 'kasauti-mutation-'))
+cpSync(ROOT, WORK, { recursive: true, filter: (src) => !/[\\/](node_modules|\.wrangler|\.git|out)([\\/]|$)|\.dev\.vars$/.test('/' + src.slice(ROOT.length)) })
+symlinkSync(join(ROOT, 'node_modules'), join(WORK, 'node_modules'), 'junction')
+const cleanup = () => { try { rmSync(WORK, { recursive: true, force: true }) } catch {} }
+
+const FILE = join(WORK, 'src/numbers/parse.ts')
+const LEX = join(WORK, 'src/numbers/lexicon.ts')
 const original = readFileSync(FILE, 'utf8')
 const lexOriginal = readFileSync(LEX, 'utf8')
 const restore = () => { writeFileSync(FILE, original); writeFileSync(LEX, lexOriginal) }
-process.on('SIGINT', () => { restore(); process.exit(130) })
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => { cleanup(); process.exit(130) })
+process.on('uncaughtException', (e) => { cleanup(); console.error(e); process.exit(1) })
 /** Mutations of the word lists (lexicon.ts). */
 const LEX_MUTATIONS = [
   ['R07-adv conditional values ("if 22 karat", "अगर", "मान लो") stay stated', ["  K('if'), K('unless'), K('suppose'), K('supposing'), K('assume'), K('assuming'), K('अगर'), K('यदि'), K('मान लो'), K('मान लीजिए')]", ']']],
@@ -81,19 +97,31 @@ const MUTATIONS = [
   ['R06-12 "एक दशमलव" returns 1', ["return new Invalid('invalid_number', 'Decimal point with no digits after it", "break; void ('invalid_number', 'Decimal point with no digits after it"]],
 ]
 
-function runTests() {
-  const r = spawnSync('npx', ['vitest', 'run', 'src/numbers', '--reporter=dot'], { encoding: 'utf8', shell: process.platform === 'win32' })
-  const out = (r.stdout ?? '') + (r.stderr ?? '')
-  const clean = out.replace(/\x1b\[[0-9;]*m/g, '')
+
+/** Async child run, so signal handlers (Ctrl+C, kill, timeout) can run and restore the files at any moment. */
+function run(cmd, args, opts) {
+  return new Promise((resolve) => {
+    const c = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (out += d))
+    c.on('close', (status) => resolve({ status, out }))
+    c.on('error', () => resolve({ status: 1, out }))
+  })
+}
+
+async function runTests() {
+  const r = await run(process.execPath, [VITEST, 'run', 'src/numbers', '--reporter=dot'], { cwd: WORK })
+  const clean = r.out.replace(new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g'), '')
   const failed = Number((clean.match(/Tests\s+(\d+) failed/) ?? [])[1] ?? 0)
   const passed = Number((clean.match(/Tests\s+(?:\d+ failed \| )?(\d+) passed/) ?? [])[1] ?? 0)
   const first = (clean.match(/FAIL\s+\S+\s+>\s+(.+)/) ?? [])[1]?.slice(0, 90) ?? ''
   return { code: r.status, failed, passed, first }
 }
 
-const base = runTests()
+const base = await runTests()
 if (base.code !== 0 || base.failed !== 0 || base.passed === 0) {
   console.log('Baseline test run is not green; fix the tests before running mutations.')
+  cleanup()
   process.exit(2)
 }
 console.log(`Baseline: ${base.passed} tests passed.\n`)
@@ -103,7 +131,7 @@ try {
     const missing = pairs.find(([from]) => !original.includes(from))
     if (missing) { console.log(`?  PATTERN NOT FOUND  ${name}`); notCaught++; continue }
     writeFileSync(FILE, pairs.reduce((src, [from, to]) => src.replace(from, to), original))
-    const r = runTests()
+    const r = await runTests()
     restore()
     if (r.failed > 0) console.log(`✓ caught (${r.failed} failed)  ${name}  ← ${r.first}`)
     else if (r.code !== 0) { console.log(`✗ ERROR (no failed tests; run broke)  ${name}`); notCaught++ }
@@ -117,7 +145,7 @@ try {
     const missing = pairs.find(([from]) => !lexOriginal.includes(from))
     if (missing) { console.log(`?  PATTERN NOT FOUND  ${name}`); notCaught++; continue }
     writeFileSync(LEX, pairs.reduce((src, [from, to]) => src.replace(from, to), lexOriginal))
-    const r = runTests()
+    const r = await runTests()
     restore()
     if (r.failed > 0) console.log(`✓ caught (${r.failed} failed)  ${name}  ← ${r.first}`)
     else if (r.code !== 0) { console.log(`✗ ERROR (no failed tests; run broke)  ${name}`); notCaught++ }
@@ -125,6 +153,7 @@ try {
   }
 } finally {
   restore()
+  cleanup()
 }
 const total = MUTATIONS.length + LEX_MUTATIONS.length
 console.log(notCaught ? `\n${notCaught} of ${total} mutations NOT caught` : `\nAll ${total} mutations caught by failing tests.`)

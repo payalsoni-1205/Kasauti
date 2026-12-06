@@ -16,4 +16,12 @@ export interface Env {
   TTS_ENABLED?: string
   /** Sarvam TTS calls allowed per hour per instance (cache hits are free). Default 60, max 1000. */
   TTS_MAX_PER_HOUR?: string
+  /**
+   * C7.2 Cloudflare rate-limit bindings (wrangler.toml [[ratelimits]]): counted per Cloudflare location, eventually
+   * consistent — a backstop, not a global quota. Missing → paid calls (Sarvam STT/TTS, Lyzr) are refused.
+   */
+  RL_EXTRACT_CLIENT?: RateLimit
+  RL_EXTRACT_ALL?: RateLimit
+  RL_TTS_CLIENT?: RateLimit
+  RL_TTS_ALL?: RateLimit
 }

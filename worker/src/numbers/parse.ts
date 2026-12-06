@@ -464,15 +464,6 @@ function basisTail(toks: Tok[], i: number): number {
   return i
 }
 
-/** Index just after a number phrase starting at i (used to cover a refused basis in the issue span). */
-let skipNumberToks: Tok[] = []
-function skipNumber(i: number): number {
-  const c = readCore(skipNumberToks, i)
-  if (!c || c instanceof Invalid) return i + 1
-  const u = unitAt(skipNumberToks, c.next, true)
-  return u ? u.next : c.next
-}
-
 const SUBJECT_UNITS: Record<Subject, (q: Pending) => boolean> = {
   purity: (q) => q.unit === 'karat' || q.unit === 'ppt',
   weight: (q) => (q.unit === 'g' || q.unit === 'tola') && !q.per,
@@ -486,7 +477,6 @@ const SUBJECT_UNITS: Record<Subject, (q: Pending) => boolean> = {
 export function parseQuantities(input: string): ParseResult {
   const text = input
   const toks = tokenize(text)
-  skipNumberToks = toks
   const span = (a: number, b: number): Span => ({ start: toks[a]!.start, end: toks[b]!.end, text: text.slice(toks[a]!.start, toks[b]!.end) })
   const pend: Pending[] = []
   const issues: Issue[] = []

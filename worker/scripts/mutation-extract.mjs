@@ -1,17 +1,53 @@
 #!/usr/bin/env node
 // Mutation check for C4 extraction (worker/src/extract). Each mutation removes one safety rule.
-// CAUGHT only when the test run reports failed tests. Files are always restored, even on Ctrl+C.
+// CAUGHT only when the test run reports failed tests. Mutations are made in a temporary copy, never in src/.
 //   node scripts/mutation-extract.mjs
 import { readFileSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
-const FILES = ['src/extract/validate.ts', 'src/extract/fields.ts', 'src/extract/rules.ts', 'src/extract/context.ts', 'src/extract/lyzr.ts', 'src/extract/shadow.ts', 'src/index.ts', 'src/net.ts', 'src/sarvam.ts', 'src/tts/speak.ts', 'src/tts/sarvam-tts.ts']
-const orig = Object.fromEntries(FILES.map((f) => [f, readFileSync(f, 'utf8')]))
-const restore = () => { for (const f of FILES) writeFileSync(f, orig[f]) }
-process.on('SIGINT', () => { restore(); process.exit(130) })
+/** vitest run directly with this node: no shell, no npx, Ctrl+C reaches us. */
+const VITEST = fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url))
+import { cpSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// Mutations happen in a DISPOSABLE COPY of the worker: the real files are only ever read. If this run is killed in any
+// way (even a forced kill or power loss), the real source is untouched; only a temp folder may be left behind.
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const WORK = mkdtempSync(join(tmpdir(), 'kasauti-mutation-'))
+cpSync(ROOT, WORK, { recursive: true, filter: (src) => !/[\\/](node_modules|\.wrangler|\.git|out)([\\/]|$)|\.dev\.vars$/.test('/' + src.slice(ROOT.length)) })
+symlinkSync(join(ROOT, 'node_modules'), join(WORK, 'node_modules'), 'junction')
+const cleanup = () => { try { rmSync(WORK, { recursive: true, force: true }) } catch {} }
+
+const FILES = ['src/extract/validate.ts', 'src/extract/fields.ts', 'src/extract/rules.ts', 'src/extract/context.ts', 'src/extract/lyzr.ts', 'src/extract/shadow.ts', 'src/index.ts', 'src/net.ts', 'src/sarvam.ts', 'src/tts/speak.ts', 'src/tts/sarvam-tts.ts', 'src/edge-limit.ts', 'scripts/secret-scan.mjs']
+const orig = Object.fromEntries(FILES.map((f) => [f, readFileSync(join(WORK, f), 'utf8')]))
+const restore = () => { for (const f of FILES) writeFileSync(join(WORK, f), orig[f]) }
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => { cleanup(); process.exit(130) })
+process.on('uncaughtException', (e) => { cleanup(); console.error(e); process.exit(1) })
 
 /** [name, file, from, to] */
 const M = [
+  ["C7.2 missing binding lets paid calls through", "src/edge-limit.ts", "if (typeof fn !== 'function') return 'unavailable'", "if (typeof fn !== 'function') return 'ok'"],
+  ["C7.2 limiter error lets paid calls through", "src/edge-limit.ts", "  } catch {\n    return 'unavailable'\n  } finally", "  } catch {\n    return 'ok'\n  } finally"],
+  ["C7.2 junk limiter answer treated as allowed", "src/edge-limit.ts", "if (success === true) return 'ok'", "if (success !== false) return 'ok'"],
+  ["C7.2.1 stalled limiter waited on forever", "src/edge-limit.ts", "await Promise.race([call, late])", "await call"],
+  ["C7.2.1 binding read outside try (throwing getter crashes)", "src/edge-limit.ts", "    const b = binding as { limit?: unknown } | null | undefined\n    const fn = b ? b.limit : undefined\n", "    const fn = undefined as unknown\n    const b = binding as { limit?: unknown } | null | undefined\n    if (b && typeof b.limit !== 'function') return 'unavailable'\n"],
+  ["C7.2.1 unknown meta field names echoed", "src/index.ts", "if (extra.length) return 'meta has unsupported fields'", "if (extra.length) return `unknown meta field(s): ${extra.join(', ')}`"],
+  ["C7.2.1 submitted MIME label echoed", "src/index.ts", "'The audio label does not match the audio content.'", "`Audio is labelled ${labelled}.`"],
+  ["C7.2.1 replays not counted by the ingress limit", "src/index.ts", "if (iw > 0) return f(", "if (false) return f("],
+  ["C7.2.1 scan with unknown secrets reported clean", "scripts/secret-scan.mjs", "if (gaps.length) return { code: 2", "if (false) return { code: 2"],
+  ["C7.2.1 single-quoted .dev.vars values misread", "scripts/secret-scan.mjs", "if ((q === '\"' || q === \"'\") && v.indexOf(q, 1) > 0)", "if (q === '\"' && v.indexOf(q, 1) > 0)"],
+  ["C7.2.1 inline comments kept in the value", "scripts/secret-scan.mjs", "else v = v.replace(/\\s+#.*$/, '').trim()", "else v = v.trim()"],
+  ["C7.2.1 encoded secrets not searched", "scripts/secret-scan.mjs", "const forms = (v) => [v, Buffer.from(v).toString('base64').replace(/=+$/, ''), encodeURIComponent(v)]", "const forms = (v) => [v]"],
+  ["C7.2.1 environment secrets ignored", "scripts/secret-scan.mjs", "const value = (env[name] ?? file[name] ?? '').trim()", "const value = (file[name] ?? '').trim()"],
+  ["C7.2 per-location limit skipped", "src/edge-limit.ts", "  if (a !== 'ok') return a\n  return edgeOne(all, `${route}:all`)", "  return a"],
+  ["C7.2 one key for every client", "src/edge-limit.ts", "const a = await edgeOne(perClient, `${route}:ip:${client}`)", "const a = await edgeOne(perClient, `${route}:ip`)"],
+  ["C7.2 audio skips the edge limit", "src/index.ts", "    const edge = edgeRefusal(req, env, rid, await edgeLimit(env.RL_EXTRACT_CLIENT, env.RL_EXTRACT_ALL, 'stt', client), 'voice')\n    if (edge) return edge", "    void edgeRefusal"],
+  ["C7.2 TTS skips the edge limit", "src/index.ts", "    const edge = edgeRefusal(req, env, rid, await edgeLimit(env.RL_TTS_CLIENT, env.RL_TTS_ALL, 'tts', g.client), 'read-aloud')\n    if (edge) return edge", "    void edgeLimit"],
+  ["C7.2 TTS spends the voice limits", "src/index.ts", "edgeLimit(env.RL_TTS_CLIENT, env.RL_TTS_ALL, 'tts', g.client)", "edgeLimit(env.RL_EXTRACT_CLIENT, env.RL_EXTRACT_ALL, 'tts', g.client)"],
+  ["C7.2 Lyzr skips the edge limit", "src/index.ts", "if (v !== 'ok') return log(JSON.stringify({ event: 'lyzr_shadow', requestId: rid, outcome: v === 'limited' ? 'edge_limited' : 'edge_unavailable' }))", ""],
+  ["C7.2 edge limit spent before the token check", "src/index.ts", "    const g = gate(req, env, rid, 'tts')\n    if (g instanceof Response) return g", "    await edgeLimit(env.RL_TTS_CLIENT, env.RL_TTS_ALL, 'tts', 'pre')\n    const g = gate(req, env, rid, 'tts')\n    if (g instanceof Response) return g"],
   ["C6 TTS on by default", "src/index.ts", "export const ttsEnabled = (env: Env) => env.TTS_ENABLED === 'true'", "export const ttsEnabled = (env: Env) => env.TTS_ENABLED !== 'false'"],
   ["C6 cache bypassed (every repeat costs credits)", "src/index.ts", "if (cached) return wavOut(cached, 'hit')", ""],
   ["C6 TTS credit guard off", "src/index.ts", "if (!ttsBudget.take(ttsMax(env))) return", "if (false) return"],
@@ -101,29 +137,41 @@ const M = [
   ["hallmark half read without its pair", "src/extract/context.ts", "return contextAt(p, span, q.id, false, pair?.id)", "return contextAt(p, q.span, q.id)"],
 ]
 
-function runTests() {
-  const r = spawnSync('npx', ['vitest', 'run', 'src/extract', 'src/c43.test.ts', 'src/review12.test.ts', 'src/tts', '--reporter=dot'], { encoding: 'utf8', shell: process.platform === 'win32' })
-  const clean = ((r.stdout ?? '') + (r.stderr ?? '')).replace(/\x1b\[[0-9;]*m/g, '')
+
+/** Async child run, so signal handlers (Ctrl+C, kill, timeout) can run and restore the files at any moment. */
+function run(cmd, args, opts) {
+  return new Promise((resolve) => {
+    const c = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (out += d))
+    c.on('close', (status) => resolve({ status, out }))
+    c.on('error', () => resolve({ status: 1, out }))
+  })
+}
+
+async function runTests() {
+  const r = await run(process.execPath, [VITEST, 'run', 'src/extract', 'src/c43.test.ts', 'src/review12.test.ts', 'src/tts', 'src/c72.test.ts', 'src/c721.test.ts', '--reporter=dot'], { cwd: WORK })
+  const clean = r.out.replace(new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g'), '')
   const failed = Number((clean.match(/Tests\s+(\d+) failed/) ?? [])[1] ?? 0)
   const passed = Number((clean.match(/Tests\s+(?:\d+ failed \| )?(\d+) passed/) ?? [])[1] ?? 0)
   const first = (clean.match(/FAIL\s+\S+\s+>\s+(.+)/) ?? [])[1]?.slice(0, 90) ?? ''
   return { code: r.status, failed, passed, first }
 }
 
-const base = runTests()
-if (base.code !== 0 || base.failed !== 0 || base.passed === 0) { console.log('Baseline test run is not green.'); process.exit(2) }
+const base = await runTests()
+if (base.code !== 0 || base.failed !== 0 || base.passed === 0) { console.log('Baseline test run is not green.'); cleanup(); process.exit(2) }
 console.log(`Baseline: ${base.passed} tests passed.\n`)
 let bad = 0
 try {
   for (const [name, file, from, to] of M) {
     if (!orig[file].includes(from)) { console.log(`?  PATTERN NOT FOUND  ${name}`); bad++; continue }
-    writeFileSync(file, orig[file].replace(from, to))
-    const r = runTests()
+    writeFileSync(join(WORK, file), orig[file].replace(from, to))
+    const r = await runTests()
     restore()
     if (r.failed > 0) console.log(`✓ caught (${r.failed} failed)  ${name}  ← ${r.first}`)
     else if (r.code !== 0) { console.log(`✗ ERROR (no failed tests)  ${name}`); bad++ }
     else { console.log(`✗ SURVIVED  ${name}`); bad++ }
   }
-} finally { restore() }
+} finally { restore(); cleanup() }
 console.log(bad ? `\n${bad} of ${M.length} mutations NOT caught` : `\nAll ${M.length} mutations caught by failing tests.`)
 process.exit(bad ? 1 : 0)

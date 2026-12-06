@@ -1,15 +1,44 @@
 name = "kasauti-worker"
 main = "src/worker.ts"
 compatibility_date = "2026-12-01"
+logpush = false
 
 [vars]
 # Kill switch: "true" only during demos. Anything else makes extraction return 503.
 EXTRACTION_ENABLED = "false"
 # Comma-separated web app origins allowed to call this service.
-ALLOWED_ORIGINS = "http://localhost:5173"
+ALLOWED_ORIGINS = "https://kasauti-ochre.vercel.app"
 # Gold key-word list for Sarvam. Live A/B (5 Dec): "Priority पता नहीं है" → "शुद्धता पता नहीं है" with it on.
 STT_KEYTERMS = "true"
 # C4.3: "true" runs Lyzr after answering, only to measure it against the rules. It never changes the drafts.
 LYZR_SHADOW = "false"
 # C6 read-aloud kill switch: "true" turns on /v1/tts. Uses Sarvam credits (cached sentences are free).
 TTS_ENABLED = "false"
+
+# C7.2 Cloudflare rate-limit bindings, checked right before every paid call (Sarvam STT/TTS, Lyzr).
+# Counted per Cloudflare location and eventually consistent: a backstop, NOT a global quota or spending cap.
+# Missing or failing → the paid call is refused. Same numbers as the in-memory limits. namespace_id: unique per account.
+[[ratelimits]]
+name = "RL_EXTRACT_CLIENT"
+namespace_id = "7101"
+simple = { limit = 6, period = 60 }
+
+[[ratelimits]]
+name = "RL_EXTRACT_ALL"
+namespace_id = "7102"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "RL_TTS_CLIENT"
+namespace_id = "7103"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "RL_TTS_ALL"
+namespace_id = "7104"
+simple = { limit = 60, period = 60 }
+
+# No stored logs: Workers Logs off (and no Logpush, set at the top), so request data and console lines are not
+# kept by Cloudflare. Live `wrangler tail` still works while someone watches.
+[observability]
+enabled = false

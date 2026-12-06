@@ -7,7 +7,7 @@ import { makeHandler } from './index'
 import { IdempotencyStore, RateLimiter } from './guards'
 import type { Env } from './env'
 import { extractDrafts } from './extract'
-import { fixture, ulid } from '../test/helpers'
+import { edgeAllow, fixture, ulid } from '../test/helpers'
 
 const TOKEN = 'demo-token-0123456789abcdef'
 const SARVAM_KEY = 'sk_sarvam_secret_never_shown_1'
@@ -15,6 +15,7 @@ const LYZR_KEY = 'lyzr_secret_never_shown_2'
 const base: Env = {
   EXTRACTION_ENABLED: 'true', ALLOWED_ORIGINS: 'http://localhost:5173', DEMO_TOKEN: TOKEN, DEMO_TOKEN_EXPIRES_AT: '2099-01-01T00:00:00Z',
   SARVAM_API_KEY: SARVAM_KEY, LYZR_API_KEY: LYZR_KEY, LYZR_AGENT_ID: 'agent1',
+  ...edgeAllow(),
 }
 const shadowOn: Env = { ...base, LYZR_SHADOW: 'true' }
 const T = 'भाव 62500 रुपये 10 ग्राम का है, वजन 12 ग्राम, बनवाई 12 प्रतिशत, GST 3 प्रतिशत'

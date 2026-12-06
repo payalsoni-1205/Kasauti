@@ -11,7 +11,7 @@ import { parseLyzrReply } from './extract/lyzr'
 import { makeHandler, ShadowBudget } from './index'
 import { IdempotencyStore, RateLimiter } from './guards'
 import type { Env } from './env'
-import { fixture, ulid, wav } from '../test/helpers'
+import { edgeAllow, fixture, ulid, wav } from '../test/helpers'
 
 /** A body that never sends data and ignores cancel/abort entirely. */
 const stalledBody = () => new ReadableStream<Uint8Array>({ pull() { return new Promise(() => {}) } }, { highWaterMark: 0 })
@@ -54,7 +54,7 @@ describe('R12-B01 Sarvam: one deadline for headers AND body', () => {
   it('the endpoint answers within the deadline when Sarvam stalls mid-body', async () => {
     const f = vi.fn(async () => new Response(stalledBody())) as unknown as typeof fetch
     const h = makeHandler({ fetchImpl: f, limiter: new RateLimiter(100, 100), idem: new IdempotencyStore(), sttTimeoutMs: 80 })
-    const env: Env = { EXTRACTION_ENABLED: 'true', DEMO_TOKEN: 'demo-token-0123456789abcdef', DEMO_TOKEN_EXPIRES_AT: '2099-01-01T00:00:00Z', SARVAM_API_KEY: 'k' }
+    const env: Env = { EXTRACTION_ENABLED: 'true', DEMO_TOKEN: 'demo-token-0123456789abcdef', DEMO_TOKEN_EXPIRES_AT: '2099-01-01T00:00:00Z', SARVAM_API_KEY: 'k', ...edgeAllow() }
     const form = new FormData()
     form.append('audio', new Blob([fixture('tone-3s.webm')], { type: 'audio/webm' }), 'r.webm')
     form.append('meta', JSON.stringify({ lang: 'hi-IN', consentId: ulid(), docRev: 1, clientVersion: '0.1.0' }))
@@ -86,7 +86,7 @@ describe('R12-B02 Lyzr: deadline holds even when the transport ignores abort', (
 // ---------- L02 / L07 end-to-end, and the credit guard
 const TOKEN = 'demo-token-0123456789abcdef'
 const T = 'भाव 62500 रुपये 10 ग्राम का है, वजन 12 ग्राम, बनवाई 12 प्रतिशत, GST 3 प्रतिशत'
-const env: Env = { EXTRACTION_ENABLED: 'true', DEMO_TOKEN: TOKEN, DEMO_TOKEN_EXPIRES_AT: '2099-01-01T00:00:00Z', SARVAM_API_KEY: 'k', LYZR_API_KEY: 'lk', LYZR_AGENT_ID: 'a', LYZR_SHADOW: 'true' }
+const env: Env = { EXTRACTION_ENABLED: 'true', DEMO_TOKEN: TOKEN, DEMO_TOKEN_EXPIRES_AT: '2099-01-01T00:00:00Z', SARVAM_API_KEY: 'k', LYZR_API_KEY: 'lk', LYZR_AGENT_ID: 'a', LYZR_SHADOW: 'true', ...edgeAllow() }
 function setup(lyzr: () => Response, budget = new ShadowBudget()) {
   const calls = { lyzr: 0 }
   const f = vi.fn(async (url: string) => {
@@ -95,7 +95,7 @@ function setup(lyzr: () => Response, budget = new ShadowBudget()) {
   }) as unknown as typeof fetch
   const logs: string[] = []
   const waits: Promise<unknown>[] = []
-  const h = makeHandler({ fetchImpl: f, limiter: new RateLimiter(1000, 1000), idem: new IdempotencyStore(), log: (l) => logs.push(l), shadowBudget: budget, newId: () => 'r' })
+  const h = makeHandler({ fetchImpl: f, limiter: new RateLimiter(1000, 1000), ingressLimiter: new RateLimiter(1000, 1000), idem: new IdempotencyStore(), log: (l) => logs.push(l), shadowBudget: budget, newId: () => 'r' })
   const call = (e: Env = env) => {
     const form = new FormData()
     form.append('audio', new Blob([fixture('tone-3s.webm')], { type: 'audio/webm' }), 'r.webm')

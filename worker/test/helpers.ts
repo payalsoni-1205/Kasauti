@@ -23,3 +23,9 @@ export function ulid(): string {
   for (let i = 0; i < 10; i++) { tail = CROCK[n % 32] + tail; n = Math.floor(n / 32) }
   return '01JEX2Q8Z5V3K9M4' + tail
 }
+
+/** Cloudflare rate-limit bindings that always allow (C7.2). Without them, paid routes fail closed. */
+export function edgeAllow() {
+  const ok = { limit: async () => ({ success: true }) }
+  return { RL_EXTRACT_CLIENT: ok, RL_EXTRACT_ALL: ok, RL_TTS_CLIENT: ok, RL_TTS_ALL: ok } as Record<string, RateLimit>
+}

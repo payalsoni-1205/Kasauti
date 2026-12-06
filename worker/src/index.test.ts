@@ -3,7 +3,7 @@ import { makeHandler, parseMeta, extractionEnabled } from './index'
 import { RateLimiter, IdempotencyStore } from './guards'
 import { MAX_AUDIO_BYTES, MAX_BODY_BYTES } from './http'
 import type { Env } from './env'
-import { fixture, ulid, wav } from '../test/helpers'
+import { edgeAllow, fixture, ulid, wav } from '../test/helpers'
 
 const TOKEN = 'demo-token-0123456789abcdef'
 const ORIGIN = 'https://kasauti.pages.dev'
@@ -14,6 +14,7 @@ const env: Env = {
   DEMO_TOKEN: TOKEN,
   DEMO_TOKEN_EXPIRES_AT: '2099-01-01T00:00:00Z',
   SARVAM_API_KEY: KEY,
+  ...edgeAllow(),
 }
 const WEBM = fixture('tone-3s.webm')
 

@@ -10,6 +10,7 @@ import { GOLD_KEYTERMS, transcribe, type SttErr } from './sarvam'
 import { extractDrafts, type Extraction } from './extract'
 import { lyzrShadow, shadowEnabled } from './extract/shadow'
 import { synthesize, type TtsResult } from './tts/sarvam-tts'
+import { edgeLimit, edgeOne, type EdgeVerdict } from './edge-limit'
 
 /** Longest typed / corrected transcript accepted by /v1/extract/text (a 30 s recording is far shorter). */
 export const MAX_TRANSCRIPT_CHARS = 1000
@@ -47,7 +48,8 @@ export function parseMeta(raw: string): Meta | string {
   const o = m as Record<string, unknown>
   const allowed = new Set(['lang', 'consentId', 'docRev', 'clientVersion'])
   const extra = Object.keys(o).filter((k) => !allowed.has(k))
-  if (extra.length) return `unknown meta field(s): ${extra.join(', ')}`
+  // Never echo what the caller sent (field names can carry anything): static message only.
+  if (extra.length) return 'meta has unsupported fields'
   if (!(LANGUAGES as readonly unknown[]).includes(o.lang)) return `lang must be one of ${LANGUAGES.join(', ')}`
   if (typeof o.consentId !== 'string' || !ULID_RE.test(o.consentId)) return 'consentId must be a ULID (the consent the family gave for this recording)'
   if (typeof o.docRev !== 'number' || !Number.isSafeInteger(o.docRev) || o.docRev < 0) return 'docRev must be a non-negative integer'
@@ -92,6 +94,8 @@ export interface Deps {
   ttsBudget?: ShadowBudget
   ttsCache?: TtsCache
   ttsTimeoutMs?: number
+  /** Audio ingress limit that replays do NOT refund (parsing, inspection and hashing still cost CPU). */
+  ingressLimiter?: RateLimiter
 }
 
 export const ttsEnabled = (env: Env) => env.TTS_ENABLED === 'true'
@@ -150,6 +154,7 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
   const log = deps.log ?? ((line: string) => console.log(line))
   const budget = deps.shadowBudget ?? new ShadowBudget()
   const ttsLimiter = deps.ttsLimiter ?? new RateLimiter(20, 60)
+  const ingress = deps.ingressLimiter ?? new RateLimiter(20, 100)
   const ttsBudget = deps.ttsBudget ?? new ShadowBudget()
   const ttsCache = deps.ttsCache ?? new TtsCache()
 
@@ -198,6 +203,9 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
     })
     const cached = ttsCache.get(key)
     if (cached) return wavOut(cached, 'hit') // same sentence again: no Sarvam call, no credits
+    // Paid call from here on (cache hits above are free): Cloudflare edge limit, fail closed; then the hourly guard.
+    const edge = edgeRefusal(req, env, rid, await edgeLimit(env.RL_TTS_CLIENT, env.RL_TTS_ALL, 'tts', g.client), 'read-aloud')
+    if (edge) return edge
     if (!ttsBudget.take(ttsMax(env))) return f('rate_limited', 'Read-aloud limit for this hour reached. Read the values on screen.', 300)
     const r: TtsResult = await synthesize(text, lang, { apiKey: env.SARVAM_API_KEY, fetchImpl: deps.fetchImpl, timeoutMs: deps.ttsTimeoutMs })
     if (r.ok) { ttsCache.set(key, r.wav); return wavOut(r.wav, 'miss') }
@@ -209,13 +217,24 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
     }
   }
 
+  /** A paid call may go ahead only on 'ok'. Limited → 429; protection missing or broken → 503 (fail closed). */
+  function edgeRefusal(req: Request, env: Env, rid: string, v: EdgeVerdict, what: 'voice' | 'read-aloud'): Response | null {
+    if (v === 'ok') return null
+    if (v === 'limited') return fail(req, env, rid, 'rate_limited', what === 'voice' ? 'Too many recordings. Wait a minute, or type.' : 'Too many read-alouds. Read the values on screen.', 60)
+    return fail(req, env, rid, 'protection_unavailable', what === 'voice' ? `Voice service is not available right now. ${TYPE_INSTEAD}` : 'Read-aloud is not available right now. Read the values on screen.')
+  }
+
   /** Shadow mode: after the answer is sent. Never changes the answer; any failure is only a metric line. */
   function shadow(env: Env, ctx: ExecutionContext | undefined, transcript: string, rid: string) {
     if (!shadowEnabled(env) || !ctx) return
     if (!budget.take(shadowMax(env))) { log(JSON.stringify({ event: 'lyzr_shadow', requestId: rid, outcome: 'budget_exhausted' })); return }
     ctx.waitUntil(
-      lyzrShadow(env, transcript, rid, deps.fetchImpl)
-        .then((m) => log(JSON.stringify(m)))
+      // Lyzr is paid too: one per-location key on the extraction "all" limiter; missing or failing → no call.
+      edgeOne(env.RL_EXTRACT_ALL, 'lyzr:all')
+        .then(async (v) => {
+          if (v !== 'ok') return log(JSON.stringify({ event: 'lyzr_shadow', requestId: rid, outcome: v === 'limited' ? 'edge_limited' : 'edge_unavailable' }))
+          log(JSON.stringify(await lyzrShadow(env, transcript, rid, deps.fetchImpl)))
+        })
         .catch(() => log(JSON.stringify({ event: 'lyzr_shadow', requestId: rid, outcome: 'crashed' }))),
     )
   }
@@ -243,6 +262,9 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
     const g = gate(req, env, rid)
     if (g instanceof Response) return g
     const { client } = g
+    // Every audio request — fresh or replay — spends this non-refundable allowance before any body is read.
+    const iw = ingress.take(client)
+    if (iw > 0) return f('rate_limited', 'Too many recordings at once. Wait a moment, or type.', iw)
     // 5. Idempotency key, scoped to the client so one phone's key can never reach another phone's answer.
     const rawKey = req.headers.get('Idempotency-Key') ?? ''
     if (!ULID_RE.test(rawKey)) return f('missing_idempotency_key', 'Idempotency-Key header (ULID) is required.')
@@ -284,7 +306,7 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
     }
     const labelled = (audioPart.type || '').split(';')[0]!.trim().toLowerCase()
     if (labelled && labelled !== info.mime && !(info.kind === 'wav' && labelled === 'audio/x-wav')) {
-      return f('bad_codec', `Audio is labelled ${labelled} but is actually ${info.mime}.`)
+      return f('bad_codec', 'The audio label does not match the audio content.')
     }
     if (info.durationMs > MAX_DURATION_MS) return f('too_long', 'Recording longer than 30 seconds. Record a shorter one, or type.')
     if (info.durationMs < MIN_DURATION_MS) return f('too_short', 'Recording too short. Hold the button while you speak.')
@@ -299,6 +321,9 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Request-Id': rid, 'Idempotent-Replay': 'true', ...corsHeaders(req, env) },
       })
     }
+    // Paid call from here on: Cloudflare edge limit, fail closed. Replays (answered above) never reach it.
+    const edge = edgeRefusal(req, env, rid, await edgeLimit(env.RL_EXTRACT_CLIENT, env.RL_EXTRACT_ALL, 'stt', client), 'voice')
+    if (edge) return edge
     if (!idem.begin(key)) return f('duplicate_in_flight', 'This recording is already being processed.')
     // 10. Speech to text. Audio is never kept. The JSON answer (transcript) can be replayed for 60 s so a retry gets
     //     the same answer; after that it is never served again, but it is removed from memory lazily (on a later
@@ -354,6 +379,7 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
               version: VERSION,
               extraction: extractionEnabled(env) ? 'enabled' : 'disabled',
               tts: ttsEnabled(env) ? 'enabled' : 'disabled',
+              edgeRateLimit: Boolean(env.RL_EXTRACT_CLIENT && env.RL_EXTRACT_ALL && env.RL_TTS_CLIENT && env.RL_TTS_ALL),
               sttConfigured: Boolean((env.SARVAM_API_KEY ?? '').trim()),
             })
           case '/v1/extract/audio':

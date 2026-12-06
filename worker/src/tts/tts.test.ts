@@ -3,7 +3,7 @@ import { synthesize, SARVAM_TTS_URL, MAX_TTS_RESPONSE_BYTES } from './sarvam-tts
 import { makeHandler, ShadowBudget, TtsCache } from '../index'
 import { RateLimiter } from '../guards'
 import type { Env } from '../env'
-import { wav } from '../../test/helpers'
+import { edgeAllow, wav } from '../../test/helpers'
 
 const KEY = 'sk_sarvam_tts_secret_value_1'
 const WAV = wav(0.2)
@@ -48,7 +48,7 @@ describe('C6.2 synthesize (Sarvam TTS client)', () => {
 
 // ---------- endpoint
 const TOKEN = 'demo-token-0123456789abcdef'
-const env: Env = { TTS_ENABLED: 'true', EXTRACTION_ENABLED: 'false', ALLOWED_ORIGINS: 'http://localhost:5173', DEMO_TOKEN: TOKEN, DEMO_TOKEN_EXPIRES_AT: '2099-01-01T00:00:00Z', SARVAM_API_KEY: KEY }
+const env: Env = { TTS_ENABLED: 'true', EXTRACTION_ENABLED: 'false', ALLOWED_ORIGINS: 'http://localhost:5173', DEMO_TOKEN: TOKEN, DEMO_TOKEN_EXPIRES_AT: '2099-01-01T00:00:00Z', SARVAM_API_KEY: KEY, ...edgeAllow() }
 function setup(reply: () => Response | Promise<Response> = okReply, o: { limiter?: RateLimiter; now?: () => number } = {}) {
   const calls: string[] = []
   const f = vi.fn(async (_u: string, init: RequestInit) => { calls.push(JSON.parse(init.body as string).text); return reply() }) as unknown as typeof fetch
