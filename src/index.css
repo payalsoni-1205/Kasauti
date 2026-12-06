@@ -92,3 +92,4 @@ button:disabled { opacity: 0.6; }
 .ok-text { color: var(--ok); font-weight: 700; }
 .file-btn { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 48px; box-sizing: border-box; cursor: pointer; font-size: 0.9rem; }
 code { font-size: 0.8rem; }
+.fill-box { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; max-width: 55%; }

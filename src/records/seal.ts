@@ -9,11 +9,12 @@
  */
 // Imports only store modules that do not import the reducer (the reducer imports this file).
 import { confirmationState } from '../store/fields'
-import type { ExchangeDoc, QuoteVersion } from '../store/types'
+import type { ExchangeDoc, HistoricalConfirmation, QuoteVersion } from '../store/types'
 
-export const TERMS_FORMAT = 'kasauti-terms/1'
+export const TERMS_FORMAT = 'kasauti-terms/2'
 /** Recorded inside every seal: which calculation rules the family saw. */
-export const ENGINE_ID = 'kasauti-engine/1 (A: src/engine)'
+/** Placeholder until A versions the engine; A should bump this whenever calculation rules change. */
+export const ENGINE_ID = 'kasauti-engine/2026-12-06 (A: src/engine)'
 
 export function canonical(v: unknown): string {
   if (v === null || typeof v === 'boolean') return JSON.stringify(v)
@@ -49,7 +50,11 @@ export function termsText(doc: ExchangeDoc, n: number): string {
     version: quotePart(v),
     pieces: doc.pieces,
     rate: doc.rate,
-    confirmed: confirmationState(doc).fields.map((f) => ({ key: f.key, value: f.value })),
+    // Who confirmed each value and when, not only the value.
+    confirmed: confirmationState(doc).fields.map((f) => {
+      const c = doc.confirmations.find((x) => x.key === f.key && x.value === f.value)
+      return { key: f.key, value: f.value, by: c?.by ?? null, at: c?.at ?? null }
+    }),
   })
 }
 
@@ -82,10 +87,61 @@ export async function checkSeals(doc: ExchangeDoc): Promise<SealCheck[]> {
       out.push({ n: v.n, ok: false, problem: 'hash_mismatch' })
       continue
     }
-    out.push(canonical(sealedQuote) === canonical(quotePart(v)) ? { n: v.n, ok: true } : { n: v.n, ok: false, problem: 'terms_changed' })
+    if (canonical(sealedQuote) !== canonical(quotePart(v))) {
+      out.push({ n: v.n, ok: false, problem: 'terms_changed' })
+      continue
+    }
+    // While the accepted version is the latest, nothing it rests on may differ from the snapshot either.
+    if (doc.versions.at(-1)?.n === v.n) {
+      const t = JSON.parse(v.sealed.terms) as { format: string; pieces: unknown; rate: unknown; confirmed: { key: string; value: string; by?: unknown; at?: unknown }[] }
+      const full = t.format !== 'kasauti-terms/1' // /1 sealed only key + value; /2 also who and when
+      const now = confirmationState(doc).fields.map((f) => {
+        const c = doc.confirmations.find((x) => x.key === f.key && x.value === f.value)
+        // A missing confirmation is evidence too: it must fail, never be filled in from the field.
+        return full ? { key: f.key, value: f.value, by: c?.by ?? null, at: c?.at ?? null } : { key: f.key, value: c ? c.value : null }
+      })
+      const then = t.confirmed.map((c) => (full ? { key: c.key, value: c.value, by: c.by ?? null, at: c.at ?? null } : { key: c.key, value: c.value }))
+      if (canonical(t.pieces) !== canonical(doc.pieces) || canonical(t.rate) !== canonical(doc.rate) || canonical(then) !== canonical(now)) {
+        out.push({ n: v.n, ok: false, problem: 'terms_changed' })
+        continue
+      }
+    }
+    out.push({ n: v.n, ok: true })
   }
   return out
 }
 
 /** First 4 + last 4 hex characters, for people to compare by eye ("a1b2…c3d4"). */
 export const shortHash = (h: string) => `${h.slice(0, 4)}…${h.slice(-4)}`
+
+/** Version n exactly as accepted, rebuilt from its seal. */
+export interface AcceptedSnapshot {
+  n: number
+  /**
+   * The accepted terms as a current-format document for calculation and display: its own pieces, rate and
+   * versions up to n. `confirmations` is empty on purpose: attribution lives in `confirmed` below.
+   */
+  doc: ExchangeDoc
+  /** Every sealed confirmation. by/at are null when the seal (kasauti-terms/1) did not record them. */
+  confirmed: HistoricalConfirmation[]
+  format: string
+}
+
+export function snapshotAt(doc: ExchangeDoc, n: number): AcceptedSnapshot | null {
+  const v = doc.versions.find((x) => x.n === n)
+  if (!v?.sealed) return null
+  const t = JSON.parse(v.sealed.terms) as { format: string; pieces: ExchangeDoc['pieces']; rate: ExchangeDoc['rate']; confirmed: { key: string; value: string; by?: unknown; at?: unknown }[] }
+  return {
+    n,
+    format: t.format,
+    doc: { ...doc, pieces: t.pieces, rate: t.rate, versions: doc.versions.filter((x) => x.n <= n), confirmations: [] },
+    confirmed: t.confirmed.map((c) => ({
+      key: c.key,
+      value: c.value,
+      by: c.by === 'owner' || c.by === 'operator' ? c.by : null,
+      at: typeof c.at === 'string' && c.at !== '' ? c.at : null,
+    })),
+  }
+}
+
+export { breakdownAt } from './history'

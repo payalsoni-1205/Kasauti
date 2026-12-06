@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { materialFields, type Command, type ExchangeDoc } from '../../store'
+import { describeField } from './describeField'
 import { changedSinceHeard, fieldValues, latestDrafts, planFill, REFUSAL_TEXT, type VoiceDraft } from './drafts'
 import { formatIndian, numberToWords, type Lang } from './numbers'
 import type { SendResult } from './useExchange'
@@ -63,7 +64,7 @@ export function VoiceSuggestions({ doc, send, busy, lang, match, issueText }: {
             <li key={d.id} className={`suggestion ${d.status}`} data-testid="voice-draft" data-status={d.status} data-key={d.key}>
               <div className="confirm-text">
                 {d.sourceText && <div className="muted small">“{d.sourceText}”</div>}
-                <div className="value">{shown}{d.key === 'quote.shop.cash' && d.direction === 'to_family' ? T(lang, ' to the family', ' परिवार को') : ''}</div>
+                <div className="value">{d.key === 'quote.shop.cash' && d.direction ? (d.direction === 'to_family' ? T(lang, `family receives ${shown}`, `परिवार को ${shown} मिलेंगे`) : T(lang, `family pays ${shown}`, `परिवार ${shown} देगा`)) : shown}</div>
                 <div className="words small">{numberToWords(d.value, lang, UNIT[d.unit])}</div>
                 {d.status !== 'ready' && (
                   <div className="warn small" data-testid="voice-draft-reason">
@@ -86,9 +87,17 @@ export function VoiceSuggestions({ doc, send, busy, lang, match, issueText }: {
                 {plan && !plan.ok && plan.reason !== 'not_ready' && <div className="muted small">{REFUSAL_TEXT[plan.reason][lang]}</div>}
               </div>
               {plan?.ok && (
-                <button type="button" className="secondary fill" disabled={busy} onClick={() => void fill(plan.cmd, chosen!)} data-testid="voice-fill">
-                  {plan.replaces ? T(lang, `Replace ${plan.current} with ${d.value}`, `${plan.current} की जगह ${d.value} भरें`) : T(lang, 'Fill', 'भरें')}
-                </button>
+                <div className="fill-box">
+                  {plan.before && (
+                    <div className="small" data-testid="voice-change">
+                      <div>{T(lang, 'Now:', 'अभी:')} <strong>{describeField(plan.before, lang)}</strong></div>
+                      <div>{T(lang, 'Heard:', 'सुना:')} <strong>{describeField(plan.after, lang)}</strong></div>
+                    </div>
+                  )}
+                  <button type="button" className="secondary fill" disabled={busy} onClick={() => void fill(plan.cmd, chosen!)} data-testid="voice-fill">
+                    {plan.replaces ? T(lang, 'Replace', 'बदलें') : T(lang, `Fill: ${describeField(plan.after, lang)}`, `भरें: ${describeField(plan.after, lang)}`)}
+                  </button>
+                </div>
               )}
             </li>
           )
