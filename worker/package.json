@@ -9,7 +9,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "recorder": "node scripts/recorder-server.mjs",
-    "mutation": "node scripts/mutation-check.mjs"
+    "mutation": "node scripts/mutation-check.mjs",
+    "mutation:extract": "node scripts/mutation-extract.mjs",
+    "lyzr:probe": "node scripts/lyzr-probe.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261203.1",

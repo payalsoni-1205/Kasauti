@@ -9,3 +9,5 @@ EXTRACTION_ENABLED = "false"
 ALLOWED_ORIGINS = "http://localhost:5173"
 # Gold key-word list for Sarvam. Live A/B (5 Dec): "Priority पता नहीं है" → "शुद्धता पता नहीं है" with it on.
 STT_KEYTERMS = "true"
+# C4.3: "true" runs Lyzr after answering, only to measure it against the rules. It never changes the drafts.
+LYZR_SHADOW = "false"

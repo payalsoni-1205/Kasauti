@@ -326,11 +326,14 @@ describe('Astra C1 acceptance tests', () => {
 // ------------------------------------------------------------------ contract and audio paths
 
 describe('request/response contract', () => {
-  it('200 has requestId, echoes docRev, transcript, drafts [] and warnings []', async () => {
+  it('200 has requestId, echoes docRev, transcript, and C4 drafts (rules, unconfirmed)', async () => {
     const r = await setup().call(upload({ meta: meta({ docRev: 42 }) }))
     expect(r.status).toBe(200)
     expect(r.headers.get('X-Request-Id')).toBe('req-1')
-    expect(await r.json()).toEqual({ ok: true, requestId: 'req-1', docRev: 42, transcript: '12.5 ग्राम', languageCode: 'hi-IN', durationMs: 3021, drafts: [], warnings: [] })
+    const b = (await r.json()) as { drafts: unknown[] }
+    expect(b).toMatchObject({ ok: true, requestId: 'req-1', docRev: 42, transcript: '12.5 ग्राम', languageCode: 'hi-IN', durationMs: 3021, mapper: 'rules', unused: [], asks: [], refused: [], warnings: [] })
+    // "12.5 ग्राम" with no field word: shown for review, never ready (C41-02), never confirmed
+    expect(b.drafts).toEqual([expect.objectContaining({ key: 'piece.?.grossWeight', value: '12.5', status: 'review', confirmed: false })])
   })
   it('lang is forwarded; codemix is the default mode', async () => {
     const { call, fetchImpl } = setup()
@@ -685,6 +688,7 @@ describe('Astra review 03', () => {
     const r = await setup(sarvam(200, { transcript: '68,500 रुपये 10 ग्राम का।' })).call(upload())
     const b = (await r.json()) as { transcript: string; drafts: unknown[]; warnings: unknown[] }
     expect(b.transcript).toBe('68,500 रुपये 10 ग्राम का।') // no hard-coded replacements
-    expect(b.drafts).toEqual([])
+    // C4: the number is drafted exactly as heard (68500, not "corrected"), unconfirmed; the family checks it (C9)
+    expect(b.drafts).toEqual([expect.objectContaining({ key: 'rate.price', value: '68500', confirmed: false })])
   })
 })

@@ -10,3 +10,5 @@ DEMO_TOKEN_EXPIRES_AT=2026-12-31T23:59:59+05:30
 EXTRACTION_ENABLED=true
 # Gold key-word list for Sarvam (on by default in wrangler.toml; set false here to compare).
 # STT_KEYTERMS=true
+# C4.3 shadow mode (local): true calls Lyzr after each answer and prints a metrics line. Uses Lyzr credits.
+# LYZR_SHADOW=true

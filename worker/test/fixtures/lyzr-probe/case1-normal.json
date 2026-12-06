@@ -1,0 +1,9 @@
+{
+  "case": "1 normal sentence",
+  "transcript": "भाव 62500 रुपये 10 ग्राम का है, वजन 12 ग्राम, बनवाई 12 प्रतिशत, GST 3 प्रतिशत",
+  "status": 200,
+  "note": "Reply text copied from scripts/out/lyzr-probe.json (live call, 6 Dec 2026). Token counts were not saved by the probe.",
+  "reply": {
+    "response": "{\"mappings\":[{\"candidateId\":\"q0\",\"fieldId\":\"quote.old.?.rupeesPerGram\"},{\"candidateId\":\"q1\",\"fieldId\":\"piece.?.grossWeight\"},{\"candidateId\":\"q2\",\"fieldId\":\"quote.new.?.making\"},{\"candidateId\":\"q3\",\"fieldId\":\"quote.gst\"}],\"clarifications\":[],\"warnings\":[]}"
+  }
+}

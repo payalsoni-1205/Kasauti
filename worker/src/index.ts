@@ -7,6 +7,17 @@ import {
   allowedOrigins, corsHeaders, errorBody, fail, json, statusOf, type ErrorCode,
 } from './http'
 import { GOLD_KEYTERMS, transcribe, type SttErr } from './sarvam'
+import { extractDrafts, type Extraction } from './extract'
+import { lyzrShadow, shadowEnabled } from './extract/shadow'
+
+/** Longest typed / corrected transcript accepted by /v1/extract/text (a 30 s recording is far shorter). */
+export const MAX_TRANSCRIPT_CHARS = 1000
+const MAX_TEXT_BODY_BYTES = 8 * 1024
+
+/** Drafts part of a 200 answer. Rules only: Lyzr never changes what the family sees (C4.3 shadow mode). */
+function draftPart(ex: Extraction) {
+  return { drafts: ex.drafts, unused: ex.unused, asks: ex.asks, refused: ex.refused, mapper: ex.mapper, warnings: [] as string[] }
+}
 
 export const LANGUAGES = ['hi-IN', 'en-IN'] as const
 export type Lang = (typeof LANGUAGES)[number]
@@ -71,16 +82,44 @@ export interface Deps {
   limiter?: RateLimiter
   idem?: IdempotencyStore
   newId?: () => string
+  /** Where shadow-mode metric lines go (default console.log). */
+  log?: (line: string) => void
+  shadowBudget?: ShadowBudget
+  /** Tests only: shorter Sarvam deadline. */
+  sttTimeoutMs?: number
+}
+
+/**
+ * Lyzr credit guard for shadow mode: at most `max` Lyzr calls per rolling hour per worker instance
+ * (LYZR_SHADOW_MAX_PER_HOUR, default 20). Over the budget, no call is made and the metric line says so.
+ * Per instance only: the hard limit must also be set in the Lyzr dashboard.
+ */
+export class ShadowBudget {
+  private times: number[] = []
+  constructor(private readonly now: () => number = Date.now) {}
+  take(max: number): boolean {
+    const t = this.now()
+    this.times = this.times.filter((x) => t - x < 3_600_000)
+    if (this.times.length >= max) return false
+    this.times.push(t)
+    return true
+  }
+}
+const shadowMax = (env: Env) => {
+  const n = Number(env.LYZR_SHADOW_MAX_PER_HOUR ?? '20')
+  return Number.isSafeInteger(n) && n >= 0 ? Math.min(n, 500) : 20
 }
 
 export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
   const limiter = deps.limiter ?? new RateLimiter()
   const idem = deps.idem ?? new IdempotencyStore()
   const newId = deps.newId ?? (() => crypto.randomUUID())
+  const log = deps.log ?? ((line: string) => console.log(line))
+  const budget = deps.shadowBudget ?? new ShadowBudget()
 
-  async function extract(req: Request, env: Env, rid: string): Promise<Response> {
+  /** Steps 1–4, shared by every extract route. Returns the client id, or the refusal to send. */
+  function gate(req: Request, env: Env, rid: string): { client: string } | Response {
     const f = (code: ErrorCode, message: string, retryAfterS?: number) => fail(req, env, rid, code, message, retryAfterS)
-
     // 1. Kill switch: nothing is read and no provider is called when off.
     if (!extractionEnabled(env)) return f('extraction_disabled', `Voice extraction is switched off. ${TYPE_INSTEAD}`, 300)
     // 2. Browser origin (requests with no Origin header, e.g. curl, still need the token below).
@@ -93,6 +132,43 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
     const client = req.headers.get('CF-Connecting-IP') ?? 'unknown'
     const wait = limiter.take(client)
     if (wait > 0) return f('rate_limited', 'Too many recordings at once. Wait a moment, or type.', wait)
+    return { client }
+  }
+
+  /** Shadow mode: after the answer is sent. Never changes the answer; any failure is only a metric line. */
+  function shadow(env: Env, ctx: ExecutionContext | undefined, transcript: string, rid: string) {
+    if (!shadowEnabled(env) || !ctx) return
+    if (!budget.take(shadowMax(env))) { log(JSON.stringify({ event: 'lyzr_shadow', requestId: rid, outcome: 'budget_exhausted' })); return }
+    ctx.waitUntil(
+      lyzrShadow(env, transcript, rid, deps.fetchImpl)
+        .then((m) => log(JSON.stringify(m)))
+        .catch(() => log(JSON.stringify({ event: 'lyzr_shadow', requestId: rid, outcome: 'crashed' }))),
+    )
+  }
+
+  /** POST /v1/extract/text — drafts from a typed or corrected transcript (INT-07). No speech provider is called. */
+  async function extractText(req: Request, env: Env, rid: string): Promise<Response> {
+    const f = (code: ErrorCode, message: string) => fail(req, env, rid, code, message)
+    const g = gate(req, env, rid)
+    if (g instanceof Response) return g
+    if (!/^application\/json\b/i.test(req.headers.get('Content-Type') ?? '')) return f('invalid_body', 'Send application/json: {"transcript": "...", "docRev": 0}.')
+    const body = await readCapped(req, MAX_TEXT_BODY_BYTES)
+    if (!body.ok) return f('too_large', 'Text too long.')
+    let o: unknown
+    try { o = JSON.parse(new TextDecoder().decode(body.bytes)) } catch { return f('invalid_body', 'Body is not JSON.') }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return f('invalid_body', 'Body must be a JSON object.')
+    const { transcript, docRev } = o as Record<string, unknown>
+    if (typeof transcript !== 'string' || transcript.trim() === '') return f('invalid_body', '"transcript" must be a non-empty string.')
+    if (transcript.length > MAX_TRANSCRIPT_CHARS) return f('too_large', `Transcript longer than ${MAX_TRANSCRIPT_CHARS} characters.`)
+    if (typeof docRev !== 'number' || !Number.isSafeInteger(docRev) || docRev < 0) return f('invalid_meta', '"docRev" must be a whole number ≥ 0.')
+    return json(req, env, rid, { ok: true, requestId: rid, docRev, transcript, ...draftPart(extractDrafts(transcript)) })
+  }
+
+  async function extract(req: Request, env: Env, rid: string, ctx?: ExecutionContext): Promise<Response> {
+    const f = (code: ErrorCode, message: string, retryAfterS?: number) => fail(req, env, rid, code, message, retryAfterS)
+    const g = gate(req, env, rid)
+    if (g instanceof Response) return g
+    const { client } = g
     // 5. Idempotency key, scoped to the client so one phone's key can never reach another phone's answer.
     const rawKey = req.headers.get('Idempotency-Key') ?? ''
     if (!ULID_RE.test(rawKey)) return f('missing_idempotency_key', 'Idempotency-Key header (ULID) is required.')
@@ -150,11 +226,13 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
       })
     }
     if (!idem.begin(key)) return f('duplicate_in_flight', 'This recording is already being processed.')
-    // 10. Speech to text. Audio is never kept. The JSON answer (transcript) is held in memory for up to 60 s
-    //     so a retry gets the same answer; nothing is written to disk or a database. Sarvam's retention is not verified.
+    // 10. Speech to text. Audio is never kept. The JSON answer (transcript) can be replayed for 60 s so a retry gets
+    //     the same answer; after that it is never served again, but it is removed from memory lazily (on a later
+    //     request or when the instance stops), not exactly at 60 s. Nothing is written to disk or a database. Sarvam's retention is not verified.
     let status = 200
     let payload: unknown
     let keep = true
+    let shadowTranscript: string | null = null
     try {
       const stt = await transcribe(audio, {
         apiKey: env.SARVAM_API_KEY,
@@ -162,9 +240,11 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
         languageCode: meta.lang,
         keyterms: env.STT_KEYTERMS === 'true' ? GOLD_KEYTERMS : undefined,
         fetchImpl: deps.fetchImpl,
+        timeoutMs: deps.sttTimeoutMs,
       })
       if (stt.ok) {
-        payload = { ok: true, requestId: rid, docRev: meta.docRev, transcript: stt.transcript, languageCode: stt.languageCode, durationMs: info.durationMs, drafts: [], warnings: [] }
+        payload = { ok: true, requestId: rid, docRev: meta.docRev, transcript: stt.transcript, languageCode: stt.languageCode, durationMs: info.durationMs, ...draftPart(extractDrafts(stt.transcript)) }
+        shadowTranscript = stt.transcript
       } else {
         const e = sttFailure(stt)
         status = statusOf(e.code)
@@ -177,6 +257,7 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
     }
     const text = JSON.stringify(payload)
     idem.finish(key, audioHash, { status, body: text }, keep)
+    if (shadowTranscript !== null) shadow(env, ctx, shadowTranscript, rid)
     const retry = (payload as { retryAfterS?: number }).retryAfterS
     return new Response(text, {
       status,
@@ -185,7 +266,7 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
   }
 
   return {
-    async fetch(req: Request, env: Env): Promise<Response> {
+    async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
       const rid = newId()
       try {
         const url = new URL(req.url)
@@ -202,7 +283,10 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
             })
           case '/v1/extract/audio':
             if (req.method !== 'POST') return fail(req, env, rid, 'method_not_allowed', 'Use POST.', undefined, { Allow: 'POST' })
-            return await extract(req, env, rid)
+            return await extract(req, env, rid, ctx)
+          case '/v1/extract/text':
+            if (req.method !== 'POST') return fail(req, env, rid, 'method_not_allowed', 'Use POST.', undefined, { Allow: 'POST' })
+            return await extractText(req, env, rid)
           default:
             return fail(req, env, rid, 'not_found', 'No such route.')
         }
