@@ -11,7 +11,9 @@
     "recorder": "node scripts/recorder-server.mjs",
     "mutation": "node scripts/mutation-check.mjs",
     "mutation:extract": "node scripts/mutation-extract.mjs",
-    "lyzr:probe": "node scripts/lyzr-probe.mjs"
+    "lyzr:probe": "node scripts/lyzr-probe.mjs",
+    "tts:check": "node scripts/tts-check.mjs",
+    "smoke": "node scripts/runtime-smoke.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261203.1",

@@ -12,3 +12,5 @@ EXTRACTION_ENABLED=true
 # STT_KEYTERMS=true
 # C4.3 shadow mode (local): true calls Lyzr after each answer and prints a metrics line. Uses Lyzr credits.
 # LYZR_SHADOW=true
+# C6 read-aloud (local): true turns on /v1/tts. TTS_MAX_PER_HOUR (default 60) caps new sentences per hour.
+# TTS_ENABLED=true

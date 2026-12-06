@@ -12,4 +12,8 @@ export interface Env {
   LYZR_SHADOW?: string
   /** Shadow-mode Lyzr calls allowed per hour per instance (credit guard). Default 20, max 500. */
   LYZR_SHADOW_MAX_PER_HOUR?: string
+  /** C6 kill switch for /v1/tts: exactly "true" turns it on. */
+  TTS_ENABLED?: string
+  /** Sarvam TTS calls allowed per hour per instance (cache hits are free). Default 60, max 1000. */
+  TTS_MAX_PER_HOUR?: string
 }

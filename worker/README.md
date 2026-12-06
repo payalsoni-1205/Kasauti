@@ -7,7 +7,7 @@ Drafts never go straight into the calculation.
 ## Routes
 
 ### `GET /v1/health`
-`{ ok, service, version, extraction: "enabled" | "disabled", sttConfigured }`
+`{ ok, service, version, extraction: "enabled" | "disabled", tts: "enabled" | "disabled", sttConfigured }`
 
 ### `POST /v1/extract/audio`
 
@@ -19,8 +19,24 @@ Content-Type: multipart/form-data
   meta:  {"lang":"hi-IN"|"en-IN","consentId":"<ULID>","docRev":7,"clientVersion":"0.1.0"}
 ```
 
-`200 { ok, requestId, docRev, transcript, languageCode, durationMs, drafts: [], warnings: [] }`
-(`drafts` is filled in C4. The app must drop the answer if `docRev` ≠ its current revision.)
+`200 { ok, requestId, docRev, transcript, languageCode, durationMs, drafts, unused, asks, refused, mapper: "rules", warnings }`
+(drafts: see `src/extract/README.md`; every draft is `confirmed: false`. The app must drop the answer if `docRev` ≠ its
+current revision.)
+
+### `POST /v1/extract/text`
+`{ "transcript": "...", "docRev": 7 }` → the same drafts for a typed or corrected transcript. Same gate (kill switch,
+origin, token, rate limit); no provider is called; no Idempotency-Key (deterministic).
+
+### `POST /v1/tts` (C6 read-aloud)
+`{ "text": "बासठ हज़ार पाँच सौ रुपये प्रति दस ग्राम", "lang": "hi-IN" | "en-IN" }` → `audio/wav`.
+- Own kill switch `TTS_ENABLED` (exactly `true`; `false` in `wrangler.toml`), then origin, token, rate limit (20/min per client).
+- Text: 1–300 characters, no control characters. Build it with `speakValue()` (`src/tts/speak.ts`), which writes numbers
+  as words ("62500" → "बासठ हज़ार पाँच सौ") so TTS never guesses; every phrase is checked by reading it back with C3.
+- **Credits:** the same sentence again within 10 min comes from memory (`X-TTS-Cache: hit`, no Sarvam call);
+  at most `TTS_MAX_PER_HOUR` (default 60) new sentences per hour per instance, then 429 and the screen shows the text.
+- Sarvam `bulbul:v3`, one 15 s deadline for headers + body, reply capped at 2 MB and checked to be a WAV.
+- Failures: 503 `tts_disabled` / `provider_not_configured`, 429, 502 `provider_error`, 504 `timeout` — the app then
+  just shows the text.
 
 Errors: `{ ok:false, requestId, error:{ code, message }, retryAfterS? }`. Every message tells the family to record again or type.
 
@@ -70,13 +86,16 @@ Checks, in this order:
 
 ## Run
 
-Node **24 LTS** (or 22.12+) — see `.nvmrc` and `engines` in `package.json`. Node 25 works but is outside vitest's supported range.
+The Cloudflare entry point is `src/worker.ts`; it must export only `default` (the runtime refuses any other
+named export). Node **24 LTS** (or 22.12+) — see `.nvmrc` and `engines` in `package.json`. Node 25 works but is outside vitest's supported range.
 
 ```bash
 cd worker
 npm install
-npm test            # 784 tests (252 worker + 532 C3 number parser), no network
+npm test            # 987 tests, no network
+npm run smoke       # boots the worker in the REAL Workers runtime (wrangler dev, local) and calls it; no provider calls
 npm run mutation    # C3: 57 known bugs re-introduced one at a time; each must make tests fail
+npm run mutation:extract   # C4/C6 safety rules removed one at a time; each must make tests fail
 npm run typecheck
 cp .dev.vars.example .dev.vars   # fill in locally; never commit or paste keys
 npm run dev         # http://localhost:8787/v1/health

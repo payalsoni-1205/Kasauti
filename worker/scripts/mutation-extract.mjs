@@ -5,13 +5,24 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 
-const FILES = ['src/extract/validate.ts', 'src/extract/fields.ts', 'src/extract/rules.ts', 'src/extract/context.ts', 'src/extract/lyzr.ts', 'src/extract/shadow.ts', 'src/index.ts', 'src/net.ts', 'src/sarvam.ts']
+const FILES = ['src/extract/validate.ts', 'src/extract/fields.ts', 'src/extract/rules.ts', 'src/extract/context.ts', 'src/extract/lyzr.ts', 'src/extract/shadow.ts', 'src/index.ts', 'src/net.ts', 'src/sarvam.ts', 'src/tts/speak.ts', 'src/tts/sarvam-tts.ts']
 const orig = Object.fromEntries(FILES.map((f) => [f, readFileSync(f, 'utf8')]))
 const restore = () => { for (const f of FILES) writeFileSync(f, orig[f]) }
 process.on('SIGINT', () => { restore(); process.exit(130) })
 
 /** [name, file, from, to] */
 const M = [
+  ["C6 TTS on by default", "src/index.ts", "export const ttsEnabled = (env: Env) => env.TTS_ENABLED === 'true'", "export const ttsEnabled = (env: Env) => env.TTS_ENABLED !== 'false'"],
+  ["C6 cache bypassed (every repeat costs credits)", "src/index.ts", "if (cached) return wavOut(cached, 'hit')", ""],
+  ["C6 TTS credit guard off", "src/index.ts", "if (!ttsBudget.take(ttsMax(env))) return", "if (false) return"],
+  ["C6 control characters accepted", "src/index.ts", "return f('invalid_body', '\"text\" has control characters.')", "void 0"],
+  ["C6 failures cached", "src/index.ts", "if (r.ok) { ttsCache.set(key, r.wav); return wavOut(r.wav, 'miss') }", "ttsCache.set(key, (r as { wav?: Uint8Array }).wav ?? new Uint8Array(0)); if (r.ok) return wavOut(r.wav, 'miss')"],
+  ["C6 non-WAV audio accepted", "src/tts/sarvam-tts.ts", "if (!wav || !isWav(wav))", "if (!wav)"],
+  ["C6 TTS error bodies read", "src/tts/sarvam-tts.ts", "      await res.body?.cancel().catch(() => {})\n      const st = res.status", "      await res.text()\n      const st = res.status"],
+  ["C6.1 point after हज़ार spoken", "src/tts/speak.ts", "if (n >= 1000n && n % 1000n === 0n) return null", ""],
+  ["C6.1 trailing zeros read", "src/tts/speak.ts", "const digits = f.replace(/0+$/, '')", "const digits = f"],
+  ["C6.1 crore dropped", "src/tts/speak.ts", "if (crore) parts.push(say(Number(crore)), lang === 'hi' ? 'करोड़' : 'crore')", ""],
+  ["C6.1 basis on a percent allowed", "src/tts/speak.ts", "    if (unit !== 'rupees') return null\n", ""],
   ["R12 deadline only via abort (no race)", "src/net.ts", "return await Promise.race([work, deadline])", "return await work"],
   ["R12 body read without cap", "src/net.ts", "if (size > cap) { await reader.cancel().catch(() => {}); return null }", ""],
   ["R12 Content-Length ignored", "src/net.ts", "if (Number.isFinite(declared) && declared > cap) { await res.body?.cancel().catch(() => {}); return null }", ""],
@@ -91,7 +102,7 @@ const M = [
 ]
 
 function runTests() {
-  const r = spawnSync('npx', ['vitest', 'run', 'src/extract', 'src/c43.test.ts', 'src/review12.test.ts', '--reporter=dot'], { encoding: 'utf8', shell: process.platform === 'win32' })
+  const r = spawnSync('npx', ['vitest', 'run', 'src/extract', 'src/c43.test.ts', 'src/review12.test.ts', 'src/tts', '--reporter=dot'], { encoding: 'utf8', shell: process.platform === 'win32' })
   const clean = ((r.stdout ?? '') + (r.stderr ?? '')).replace(/\x1b\[[0-9;]*m/g, '')
   const failed = Number((clean.match(/Tests\s+(\d+) failed/) ?? [])[1] ?? 0)
   const passed = Number((clean.match(/Tests\s+(?:\d+ failed \| )?(\d+) passed/) ?? [])[1] ?? 0)

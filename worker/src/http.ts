@@ -13,6 +13,7 @@ export type ErrorCode =
   | 'not_found'
   | 'method_not_allowed'
   | 'extraction_disabled'
+  | 'tts_disabled'
   | 'origin_not_allowed'
   | 'bad_token'
   | 'rate_limited'
@@ -36,6 +37,7 @@ const STATUS: Record<ErrorCode, number> = {
   not_found: 404,
   method_not_allowed: 405,
   extraction_disabled: 503,
+  tts_disabled: 503,
   origin_not_allowed: 403,
   bad_token: 401,
   rate_limited: 429,

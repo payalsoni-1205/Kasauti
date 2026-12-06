@@ -1,5 +1,5 @@
 name = "kasauti-worker"
-main = "src/index.ts"
+main = "src/worker.ts"
 compatibility_date = "2026-12-01"
 
 [vars]
@@ -11,3 +11,5 @@ ALLOWED_ORIGINS = "http://localhost:5173"
 STT_KEYTERMS = "true"
 # C4.3: "true" runs Lyzr after answering, only to measure it against the rules. It never changes the drafts.
 LYZR_SHADOW = "false"
+# C6 read-aloud kill switch: "true" turns on /v1/tts. Uses Sarvam credits (cached sentences are free).
+TTS_ENABLED = "false"

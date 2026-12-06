@@ -9,6 +9,7 @@ import {
 import { GOLD_KEYTERMS, transcribe, type SttErr } from './sarvam'
 import { extractDrafts, type Extraction } from './extract'
 import { lyzrShadow, shadowEnabled } from './extract/shadow'
+import { synthesize, type TtsResult } from './tts/sarvam-tts'
 
 /** Longest typed / corrected transcript accepted by /v1/extract/text (a 30 s recording is far shorter). */
 export const MAX_TRANSCRIPT_CHARS = 1000
@@ -87,6 +88,38 @@ export interface Deps {
   shadowBudget?: ShadowBudget
   /** Tests only: shorter Sarvam deadline. */
   sttTimeoutMs?: number
+  ttsLimiter?: RateLimiter
+  ttsBudget?: ShadowBudget
+  ttsCache?: TtsCache
+  ttsTimeoutMs?: number
+}
+
+export const ttsEnabled = (env: Env) => env.TTS_ENABLED === 'true'
+export const MAX_TTS_TEXT_CHARS = 300
+const ttsMax = (env: Env) => {
+  const n = Number(env.TTS_MAX_PER_HOUR ?? '60')
+  return Number.isSafeInteger(n) && n >= 0 ? Math.min(n, 1000) : 60
+}
+
+/**
+ * Read-aloud cache: the same sentence is said again for free (no Sarvam call, no credits) for 10 minutes.
+ * At most 32 sentences, oldest dropped first. In memory only, per instance.
+ */
+export class TtsCache {
+  private map = new Map<string, { at: number; wav: Uint8Array }>()
+  constructor(private readonly now: () => number = Date.now, readonly ttlMs = 600_000, readonly max = 32) {}
+  get(k: string): Uint8Array | null {
+    const e = this.map.get(k)
+    if (!e) return null
+    if (this.now() - e.at > this.ttlMs) { this.map.delete(k); return null }
+    return e.wav
+  }
+  set(k: string, wav: Uint8Array) {
+    this.map.delete(k)
+    this.map.set(k, { at: this.now(), wav })
+    while (this.map.size > this.max) this.map.delete(this.map.keys().next().value!)
+  }
+  get size() { return this.map.size }
 }
 
 /**
@@ -116,12 +149,16 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
   const newId = deps.newId ?? (() => crypto.randomUUID())
   const log = deps.log ?? ((line: string) => console.log(line))
   const budget = deps.shadowBudget ?? new ShadowBudget()
+  const ttsLimiter = deps.ttsLimiter ?? new RateLimiter(20, 60)
+  const ttsBudget = deps.ttsBudget ?? new ShadowBudget()
+  const ttsCache = deps.ttsCache ?? new TtsCache()
 
   /** Steps 1–4, shared by every extract route. Returns the client id, or the refusal to send. */
-  function gate(req: Request, env: Env, rid: string): { client: string } | Response {
+  function gate(req: Request, env: Env, rid: string, kind: 'extract' | 'tts' = 'extract'): { client: string } | Response {
     const f = (code: ErrorCode, message: string, retryAfterS?: number) => fail(req, env, rid, code, message, retryAfterS)
     // 1. Kill switch: nothing is read and no provider is called when off.
-    if (!extractionEnabled(env)) return f('extraction_disabled', `Voice extraction is switched off. ${TYPE_INSTEAD}`, 300)
+    if (kind === 'extract' && !extractionEnabled(env)) return f('extraction_disabled', `Voice extraction is switched off. ${TYPE_INSTEAD}`, 300)
+    if (kind === 'tts' && !ttsEnabled(env)) return f('tts_disabled', 'Read-aloud is switched off. Read the values on screen.', 300)
     // 2. Browser origin (requests with no Origin header, e.g. curl, still need the token below).
     const origin = req.headers.get('Origin')
     if (origin !== null && !allowedOrigins(env).includes(origin)) return f('origin_not_allowed', 'This website may not use the voice service.')
@@ -130,9 +167,46 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
     if (!auth.ok) return f('bad_token', `Demo token ${auth.reason.replace(/_/g, ' ')}.`)
     // 4. Rate limit, before any body is read.
     const client = req.headers.get('CF-Connecting-IP') ?? 'unknown'
-    const wait = limiter.take(client)
-    if (wait > 0) return f('rate_limited', 'Too many recordings at once. Wait a moment, or type.', wait)
+    const wait = (kind === 'tts' ? ttsLimiter : limiter).take(client)
+    if (wait > 0) return f('rate_limited', kind === 'tts' ? 'Too many read-alouds at once. Read on screen.' : 'Too many recordings at once. Wait a moment, or type.', wait)
     return { client }
+  }
+
+  /** POST /v1/tts — {text, lang} → audio/wav. Own kill switch (TTS_ENABLED), cache, hourly credit guard. */
+  async function tts(req: Request, env: Env, rid: string): Promise<Response> {
+    const f = (code: ErrorCode, message: string, retryAfterS?: number) => fail(req, env, rid, code, message, retryAfterS)
+    const g = gate(req, env, rid, 'tts')
+    if (g instanceof Response) return g
+    if (!/^application\/json\b/i.test(req.headers.get('Content-Type') ?? '')) return f('invalid_body', 'Send application/json: {"text": "...", "lang": "hi-IN"}.')
+    const body = await readCapped(req, 4 * 1024)
+    if (!body.ok) return f('too_large', 'Text too long.')
+    let o: unknown
+    try { o = JSON.parse(new TextDecoder().decode(body.bytes)) } catch { return f('invalid_body', 'Body is not JSON.') }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return f('invalid_body', 'Body must be a JSON object.')
+    const { text: raw, lang } = o as Record<string, unknown>
+    if (lang !== 'hi-IN' && lang !== 'en-IN') return f('invalid_meta', '"lang" must be "hi-IN" or "en-IN".')
+    if (typeof raw !== 'string') return f('invalid_body', '"text" must be a string.')
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(raw)) return f('invalid_body', '"text" has control characters.')
+    const text = raw.normalize('NFC').replace(/\s+/g, ' ').trim()
+    if (!text) return f('invalid_body', '"text" is empty.')
+    if (text.length > MAX_TTS_TEXT_CHARS) return f('too_large', `Text longer than ${MAX_TTS_TEXT_CHARS} characters.`)
+    const key = await sha256Hex(new TextEncoder().encode(`${lang}|${text}`))
+    const wavOut = (wav: Uint8Array, cache: 'hit' | 'miss') => new Response(wav, {
+      status: 200,
+      headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', 'X-Request-Id': rid, 'X-TTS-Cache': cache, ...corsHeaders(req, env) },
+    })
+    const cached = ttsCache.get(key)
+    if (cached) return wavOut(cached, 'hit') // same sentence again: no Sarvam call, no credits
+    if (!ttsBudget.take(ttsMax(env))) return f('rate_limited', 'Read-aloud limit for this hour reached. Read the values on screen.', 300)
+    const r: TtsResult = await synthesize(text, lang, { apiKey: env.SARVAM_API_KEY, fetchImpl: deps.fetchImpl, timeoutMs: deps.ttsTimeoutMs })
+    if (r.ok) { ttsCache.set(key, r.wav); return wavOut(r.wav, 'miss') }
+    switch (r.code) {
+      case 'NOT_CONFIGURED': return f('provider_not_configured', 'Read-aloud is not set up. Read the values on screen.')
+      case 'RATE_LIMITED': return f('rate_limited', 'Read-aloud is busy. Try again shortly, or read on screen.', 30)
+      case 'TIMEOUT': return f('timeout', 'Read-aloud did not answer. Read the values on screen.')
+      default: return f('provider_error', 'Read-aloud failed. Read the values on screen.')
+    }
   }
 
   /** Shadow mode: after the answer is sent. Never changes the answer; any failure is only a metric line. */
@@ -279,11 +353,15 @@ export function makeHandler(deps: Deps = {}): ExportedHandler<Env> {
               service: 'kasauti-worker',
               version: VERSION,
               extraction: extractionEnabled(env) ? 'enabled' : 'disabled',
+              tts: ttsEnabled(env) ? 'enabled' : 'disabled',
               sttConfigured: Boolean((env.SARVAM_API_KEY ?? '').trim()),
             })
           case '/v1/extract/audio':
             if (req.method !== 'POST') return fail(req, env, rid, 'method_not_allowed', 'Use POST.', undefined, { Allow: 'POST' })
             return await extract(req, env, rid, ctx)
+          case '/v1/tts':
+            if (req.method !== 'POST') return fail(req, env, rid, 'method_not_allowed', 'Use POST.', undefined, { Allow: 'POST' })
+            return await tts(req, env, rid)
           case '/v1/extract/text':
             if (req.method !== 'POST') return fail(req, env, rid, 'method_not_allowed', 'Use POST.', undefined, { Allow: 'POST' })
             return await extractText(req, env, rid)
