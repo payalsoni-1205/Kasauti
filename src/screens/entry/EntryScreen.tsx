@@ -22,7 +22,7 @@ const STEPS: { id: Step; en: string; hi: string }[] = [
   { id: 'pieces', en: 'Pieces', hi: 'गहने' },
   { id: 'terms', en: 'Terms', hi: 'शर्तें' },
   { id: 'confirm', en: 'Confirm', hi: 'पुष्टि' },
-  { id: 'breakdown', en: 'Breakdown', hi: 'हिसाब' },
+  { id: 'breakdown', en: 'Result', hi: 'हिसाब' },
   { id: 'record', en: 'Record', hi: 'रिकॉर्ड' },
 ]
 

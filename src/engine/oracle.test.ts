@@ -1,12 +1,12 @@
 /**
  * The engine against the independent Python oracle (scripts/oracle/oracle.py):
- * 14 named cases from the plan and 400 seeded random cases. Every amount must match
+ * 21 named cases (plan cases, blocking cases, settlement boundaries) and 400 seeded random cases. Every amount must match
  * exactly (as a fraction), and every unavailable amount must carry the same reasons.
  */
 import { describe, expect, it } from 'vitest'
 import cases from './oracle-cases.json'
 import { computeBreakdown } from './compute'
-import { q, eq } from './rational'
+import { q, eq, fromDec } from './rational'
 import { buildCase, confirmAll, type Case } from './testkit'
 import type { Breakdown, Money } from './types'
 
@@ -17,6 +17,9 @@ interface Expected {
   new: { gold: Enc; ref: Enc; premium: Enc; wastage: Enc; making: Enc }[]
   gst: Enc; before: Enc; other: Enc; bill: Enc; credit: Enc; cash: Enc
   cost: { deductions: Enc; premium: Enc; wastage: Enc; making: Enc; gst: Enc; other: Enc; total: Enc }
+  fine: { old: Enc; new: Enc }
+  adjust: { bill: string | null; credit: string | null; cash: string | null; cost: string | null }
+  availability: 'AVAILABLE' | 'PARTIAL' | 'UNAVAILABLE'
 }
 
 function check(label: string, m: Money, e: Enc) {
@@ -53,6 +56,20 @@ function compare(b: Breakdown, e: Expected) {
   check('credit', b.totals.credit, e.credit)
   check('cash', b.totals.cash, e.cash)
   for (const k of ['deductions', 'premium', 'wastage', 'making', 'gst', 'other', 'total'] as const) check(`cost.${k}`, b.cost[k], e.cost[k])
+  for (const side of ['old', 'new'] as const) {
+    const g = b.fine[side]
+    const want = e.fine[side]
+    if (typeof want === 'string') {
+      const [n, d] = want.split('/')
+      expect(g.status, `fine.${side}`).toBe('ok')
+      if (g.status === 'ok') expect(eq(fromDec(g.exact), q(BigInt(n!), BigInt(d!))), `fine.${side} ${g.exact} vs ${want}`).toBe(true)
+    } else {
+      expect(g.status, `fine.${side}`).toBe('unavailable')
+      if (g.status === 'unavailable') expect([...g.reasons].sort()).toEqual([...want.na].sort())
+    }
+  }
+  expect(b.displayAdjustments, 'display adjustments').toEqual(e.adjust)
+  expect(b.availability.state, 'availability').toBe(e.availability)
 }
 
 const all = cases as unknown as (Case & { expected: Expected })[]
@@ -61,6 +78,7 @@ describe('engine = independent oracle', () => {
   it('has the plan cases and 400 random cases', () => {
     const ids = all.map((c) => c.id)
     for (const want of ['golden', 'refund', 'per-gram-making', 'as-is-rate', 'lump-credit', 'missing-gst']) expect(ids).toContain(want)
+    for (const want of ['spec-test-04', 'unsupported-in-lump', 'settle-zero', 'settle-plus-50p', 'settle-minus-50p']) expect(ids).toContain(want)
     expect(ids.filter((i) => i.startsWith('random-')).length).toBe(400)
   })
 

@@ -70,14 +70,19 @@ The confirm screen and the store identify each value by a key. Voice drafts shou
 
 ## Engine and breakdown (A)
 
-- `computeBreakdown(doc)` calculates only when the exchange is complete **and every material value is confirmed**.
-  Otherwise it returns `not_ready` (what is missing) or `unconfirmed` (which keys). It never reads `drafts`.
-- All money is exact fractions (BigInt); nothing is rounded until it is shown, always half-up.
-- An amount that cannot be worked out is `unavailable` with reasons, never 0: stones/lac/filling (plain gold only),
-  missing or conflicting purity, net weight missing, rate including GST, GST amount unknown.
-- The shop's own totals are compared with the calculation: `match`, `rounding` (under ₹1), `differs`, or `cannot_check`.
-- `explain(breakdown, doc, lang)` gives fixed sentences (`text` for the screen, `speech` with numbers in words for read-aloud)
-  and up to 3 questions to ask the shop. Hindi wording needs native-speaker review (plan Q7).
-- What-if (flag `WHATIF`): a different old-gold deduction %, always labelled as a scenario.
-- Oracle: `python3 scripts/oracle/oracle.py` regenerates 14 plan cases + 400 seeded random cases;
-  `src/engine/oracle.test.ts` checks the engine against every one, exactly.
+- `computeBreakdown(doc)` calculates only when the exchange is complete, structurally sound (no missing, duplicate or
+  wrong-side piece references) **and every material value is confirmed**. Otherwise `not_ready`, `unconfirmed` or
+  `invalid`. It never reads `drafts`.
+- Exact fractions (BigInt) throughout; each shown amount is rounded half-up once. Per-identity **display adjustments**
+  (bill, credit, cash, cost) explain when rounded lines do not add up (REQ-12): never a charge.
+- **Availability** AVAILABLE / PARTIAL / UNAVAILABLE and each piece's **basis** (shop-declared, historical record,
+  external measurement, family statement, conflicting, unknown), plus fine grams G_old and G_new (plan P2.6, REQ-02/04/10).
+- An amount that cannot be worked out is `unavailable` with reasons, never 0.
+- GST % is on gold + making, as the person confirms it; wastage is flagged with a question.
+- Shop totals are compared and labelled as a different calculation convention, never as wrong.
+- `explain(breakdown, doc, lang)`: fixed Hindi/English sentences (`text` for the screen, `speech` for read-aloud),
+  one suggested question and the rest in priority order. Hindi needs native review (REV).
+- Scenario (flag `WHATIF`): `purityScenario` gives reference exposure and quote sensitivity for an old piece's purity,
+  always labelled with its provenance; never saved (REQ-13).
+- Oracle: `python3 scripts/oracle/oracle.py` regenerates 21 named + 400 seeded random cases; `oracle.test.ts` checks every
+  value exactly. Review evidence and traceability: `docs/dev-a/`.

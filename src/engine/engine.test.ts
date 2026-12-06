@@ -11,7 +11,7 @@ import { computeBreakdown } from './compute'
 import { toFixed } from './rational'
 import { buildCase, confirmAll, NOW, run, type Case } from './testkit'
 import type { Breakdown, Money } from './types'
-import { whatIfDeduction } from './whatif'
+import { purityScenario } from './whatif'
 
 const golden = () => run(newExchangeDoc({ now: () => NOW }), goldenCaseCommands(NOW))
 const named = (id: string) => (cases as unknown as Case[]).find((c) => c.id === id)!
@@ -79,7 +79,7 @@ describe('gate: the engine only calculates with confirmed values', () => {
     const doc = confirmAll(golden())
     const before = JSON.stringify(doc)
     computeBreakdown(doc)
-    whatIfDeduction(doc, '0')
+    purityScenario(doc, doc.pieces[0]!.id, '875', 'hypothetical')
     expect(JSON.stringify(doc)).toBe(before)
   })
 
@@ -191,39 +191,5 @@ describe('direction of money', () => {
     const b = ok(confirmAll(buildCase(named('as-is-rate')).doc))
     expect(b.old[0]!.deductionKind).toBe('implied')
     expect(rupees(b.old[0]!.deduction)).toBe('7359') // 30 × 0.833 × 14100 = 352359, minus 30 × 11500 = 345000
-  })
-})
-
-describe('what-if: a different deduction %', () => {
-  it('0% deduction on the golden case raises the credit by the deduction', () => {
-    const r = whatIfDeduction(confirmAll(golden()), '0')
-    if (r.status !== 'ok') throw new Error(r.status)
-    expect(r.change.credit.status === 'ok' && r.change.credit.paise).toBe('9630.30')
-    expect(r.change.cash.status === 'ok' && r.change.cash.paise).toBe('-9630.30')
-    expect(r.change.cost.status === 'ok' && r.change.cost.paise).toBe('-9630.30')
-  })
-
-  it('the same % gives no change', () => {
-    const r = whatIfDeduction(confirmAll(golden()), '2')
-    if (r.status !== 'ok') throw new Error(r.status)
-    expect(r.change.cash.status === 'ok' && r.change.cash.paise).toBe('0.00')
-  })
-
-  it('refuses unconfirmed exchanges and bad percentages', () => {
-    expect(whatIfDeduction(golden(), '0')).toEqual({ status: 'not_applicable', reason: 'unconfirmed' })
-    for (const bad of ['-1', '101', '2.345', 'abc', '', '1e1']) {
-      expect(whatIfDeduction(confirmAll(golden()), bad)).toEqual({ status: 'not_applicable', reason: 'bad_pct' })
-    }
-  })
-
-  it('not applicable when no old piece has a % deduction', () => {
-    expect(whatIfDeduction(confirmAll(buildCase(named('lump-credit')).doc), '0')).toEqual({ status: 'not_applicable', reason: 'no_percent_deduction' })
-  })
-
-  it('leaves per-gram and lump pieces unchanged and lists them', () => {
-    const { doc, ids } = buildCase(named('as-is-rate'))
-    const r = whatIfDeduction(confirmAll(doc), '0')
-    if (r.status !== 'ok') throw new Error(r.status)
-    expect(r.unchangedPieces).toEqual([ids.get('bangles')])
   })
 })
