@@ -3,7 +3,8 @@ import { ulid } from 'ulid'
 import { isOn } from '../../app/flags'
 import { computeBreakdown } from '../../engine/compute'
 import { exportFileName, exportHtml, makeExport } from '../../records/exportFile'
-import { checkSeals, docAtAcceptance, prepareSeal, shortHash, type SealCheck } from '../../records/seal'
+import { checkSeals, prepareSeal, shortHash, snapshotAt, type SealCheck } from '../../records/seal'
+import { breakdownAt } from '../../records/history'
 import { latestVersion, type Command, type ExchangeDoc, type ExchangeEvent, type Role } from '../../store'
 import { formatIndian, parseUserNumber, RUPEES, type Lang } from '../entry/numbers'
 import type { SendResult } from '../entry/useExchange'
@@ -34,8 +35,8 @@ export function RecordsPanel({ doc, send, busy, lang }: { doc: ExchangeDoc; send
   const acceptedCash = doc.versions
     .filter((x) => x.termsHash)
     .map((x) => {
-      const snap = docAtAcceptance(doc, x.n)
-      const b = snap ? computeBreakdown(snap) : null
+      const snap = snapshotAt(doc, x.n)
+      const b = snap ? breakdownAt(snap) : null
       const c = b?.status === 'ok' ? b.breakdown.totals.cash : null
       return { n: x.n, hash: x.termsHash!, cash: c?.status === 'ok' ? c.rupees : null }
     })

@@ -9,7 +9,7 @@
  */
 // Imports only store modules that do not import the reducer (the reducer imports this file).
 import { confirmationState } from '../store/fields'
-import type { ExchangeDoc, QuoteVersion } from '../store/types'
+import type { ExchangeDoc, HistoricalConfirmation, QuoteVersion } from '../store/types'
 
 export const TERMS_FORMAT = 'kasauti-terms/2'
 /** Recorded inside every seal: which calculation rules the family saw. */
@@ -114,21 +114,34 @@ export async function checkSeals(doc: ExchangeDoc): Promise<SealCheck[]> {
 /** First 4 + last 4 hex characters, for people to compare by eye ("a1b2…c3d4"). */
 export const shortHash = (h: string) => `${h.slice(0, 4)}…${h.slice(-4)}`
 
-/**
- * The exchange exactly as accepted in version n, rebuilt from its seal: its own pieces, rate and
- * confirmations. Use this to show or export an accepted version (never the current working data).
- */
-export function docAtAcceptance(doc: ExchangeDoc, n: number): ExchangeDoc | null {
+/** Version n exactly as accepted, rebuilt from its seal. */
+export interface AcceptedSnapshot {
+  n: number
+  /**
+   * The accepted terms as a current-format document for calculation and display: its own pieces, rate and
+   * versions up to n. `confirmations` is empty on purpose: attribution lives in `confirmed` below.
+   */
+  doc: ExchangeDoc
+  /** Every sealed confirmation. by/at are null when the seal (kasauti-terms/1) did not record them. */
+  confirmed: HistoricalConfirmation[]
+  format: string
+}
+
+export function snapshotAt(doc: ExchangeDoc, n: number): AcceptedSnapshot | null {
   const v = doc.versions.find((x) => x.n === n)
   if (!v?.sealed) return null
-  const t = JSON.parse(v.sealed.terms) as { pieces: ExchangeDoc['pieces']; rate: ExchangeDoc['rate']; confirmed: { key: string; value: string; by: 'owner' | 'operator' | null; at: string | null }[] }
+  const t = JSON.parse(v.sealed.terms) as { format: string; pieces: ExchangeDoc['pieces']; rate: ExchangeDoc['rate']; confirmed: { key: string; value: string; by?: unknown; at?: unknown }[] }
   return {
-    ...doc,
-    pieces: t.pieces,
-    rate: t.rate,
-    versions: doc.versions.filter((x) => x.n <= n),
-    // Old (terms/1) seals did not record who or when: keep that as "not recorded", never guess.
-    confirmations: t.confirmed.map((c) => ({ key: c.key, value: c.value, by: c.by ?? null, at: c.at ?? null })),
-    events: doc.events,
+    n,
+    format: t.format,
+    doc: { ...doc, pieces: t.pieces, rate: t.rate, versions: doc.versions.filter((x) => x.n <= n), confirmations: [] },
+    confirmed: t.confirmed.map((c) => ({
+      key: c.key,
+      value: c.value,
+      by: c.by === 'owner' || c.by === 'operator' ? c.by : null,
+      at: typeof c.at === 'string' && c.at !== '' ? c.at : null,
+    })),
   }
 }
+
+export { breakdownAt } from './history'

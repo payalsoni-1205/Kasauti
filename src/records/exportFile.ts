@@ -9,7 +9,8 @@ import { computeBreakdown } from '../engine/compute'
 import { explain } from '../explain/explain'
 import { ExchangeDoc, type ExchangeRepo } from '../store'
 import { formatIndian } from '../screens/entry/numbers'
-import { canonical, checkSeals, docAtAcceptance, sha256, shortHash, type SealCheck } from './seal'
+import { canonical, checkSeals, sha256, shortHash, snapshotAt, type SealCheck } from './seal'
+import { breakdownAt, confirmerLabel } from './history'
 
 /** Current format. /2 fingerprints exportedAt + appVersion + doc; /1 (files made before 6 Dec 21:10) fingerprints doc only. */
 export const EXPORT_FORMAT = 'kasauti-export/2'
@@ -105,17 +106,18 @@ export function exportHtml(file: ExportFile, lang: 'hi' | 'en'): string {
   const { doc } = file
   const T = (en: string, hi: string) => (lang === 'hi' ? hi : en)
   // Each accepted version is shown from ITS OWN seal (what the family accepted then); an open version from current data.
-  const section = (title: string, d: ExchangeDoc) => {
-    const b = computeBreakdown(d)
-    const lines = b.status === 'ok' ? explain(b.breakdown, d, lang).lines.map((l) => `<li>${esc(l.text)}</li>`).join('') : `<li>${esc(T('Breakdown not available: values not all confirmed.', 'हिसाब उपलब्ध नहीं: सभी मानों की पुष्टि नहीं हुई।'))}</li>`
-    const who = (by: string | null) => (by === 'owner' ? T('owner', 'मालिक') : by === 'operator' ? T('helper', 'सहायक') : T('not recorded', 'दर्ज नहीं'))
-    const conf = d.confirmations.length ? `<p><small>${T('Confirmed by', 'पुष्टि की')}: ${esc([...new Set(d.confirmations.map((c) => who(c.by)))].join(', '))}</small></p>` : ''
-    return `<h2>${esc(title)}</h2><ol>${lines}</ol>${conf}`
-  }
+  const linesOf = (b: ReturnType<typeof computeBreakdown>, d: ExchangeDoc) =>
+    b.status === 'ok' ? explain(b.breakdown, d, lang).lines.map((l) => `<li>${esc(l.text)}</li>`).join('') : `<li>${esc(T('Breakdown not available: values not all confirmed.', 'हिसाब उपलब्ध नहीं: सभी मानों की पुष्टि नहीं हुई।'))}</li>`
   const latest = doc.versions.at(-1)!
   const lines = [
-    ...doc.versions.filter((v) => v.termsHash).map((v) => section(T(`Version ${v.n}, as accepted`, `संस्करण ${v.n}, जैसा स्वीकार हुआ`), docAtAcceptance(doc, v.n)!)),
-    ...(latest.termsHash ? [] : [section(T(`Version ${latest.n} (open, not accepted)`, `संस्करण ${latest.n} (खुला, स्वीकार नहीं)`), doc)]),
+    ...doc.versions
+      .filter((v) => v.termsHash)
+      .map((v) => {
+        const snap = snapshotAt(doc, v.n)!
+        const who = [...new Set(snap.confirmed.map((c) => confirmerLabel(c.by, lang)))].join(', ')
+        return `<h2>${esc(T(`Version ${v.n}, as accepted`, `संस्करण ${v.n}, जैसा स्वीकार हुआ`))}</h2><ol>${linesOf(breakdownAt(snap), snap.doc)}</ol><p><small>${T('Confirmed by', 'पुष्टि की')}: ${esc(who)}</small></p>`
+      }),
+    ...(latest.termsHash ? [] : [`<h2>${esc(T(`Version ${latest.n} (open, not accepted)`, `संस्करण ${latest.n} (खुला, स्वीकार नहीं)`))}</h2><ol>${linesOf(computeBreakdown(doc), doc)}</ol>`]),
   ].join('')
   const versions = doc.versions
     .map((v) => `<li>${T('Version', 'संस्करण')} ${v.n}: ${v.termsHash ? `${T('accepted, seal', 'स्वीकार, सील')} <code>${esc(v.termsHash)}</code>` : T('open (not accepted)', 'खुला (स्वीकार नहीं)')}</li>`)

@@ -4,7 +4,7 @@ import { ulid } from 'ulid'
 import { apply, confirmationState, ExchangeRepo, KasautiDB, newCommandId, newExchangeDoc, type Command, type ExchangeDoc, type ExchangeEvent } from '../store'
 import { goldenCaseCommands } from '../screens/entry/golden'
 import { computeBreakdown } from '../engine/compute'
-import { canonical, checkSeals, docAtAcceptance, prepareSeal, sha256, termsText } from './seal'
+import { breakdownAt, canonical, checkSeals, prepareSeal, sha256, snapshotAt, termsText } from './seal'
 import { exportHtml, importExport, makeExport, verifyExport } from './exportFile'
 
 const NOW = '2026-12-06T15:00:00.000Z'
@@ -203,6 +203,10 @@ describe('export, verify, import (2-B2, 2-B3)', () => {
 })
 
 describe('Astra review 6 Dec: records', () => {
+  const cashAt = (d: ExchangeDoc, n: number) => {
+    const b = breakdownAt(snapshotAt(d, n)!)
+    return b.status === 'ok' && b.breakdown.totals.cash.status === 'ok' ? b.breakdown.totals.cash.rupees : null
+  }
   const cashOf = (d: ExchangeDoc) => {
     const b = computeBreakdown(d)
     return b.status === 'ok' && b.breakdown.totals.cash.status === 'ok' ? b.breakdown.totals.cash.rupees : null
@@ -210,14 +214,14 @@ describe('Astra review 6 Dec: records', () => {
 
   it('v1 keeps its accepted amount after v2 changes the rate, through export and restore', async () => {
     const d1 = await accepted()
-    expect(cashOf(docAtAcceptance(d1, 1)!)).toBe('124093')
+    expect(cashAt(d1, 1)).toBe('124093')
     const v2 = confirmAll(run(d1, { type: 'reviseQuote' }, { type: 'setRate', rate: { ...d1.rate!, price: '15000' } }))
     expect(cashOf(v2)).not.toBe('124093') // v2 is different now
     const repoB = new ExchangeRepo(new KasautiDB(`v1-${ulid()}`), { now: () => NOW })
     const r = await importExport(repoB, JSON.stringify(await makeExport(v2, NOW, '0.1.0')))
     expect(r).toMatchObject({ ok: true, status: 'imported' })
     const restored = (await repoB.get(v2.id))!
-    expect(cashOf(docAtAcceptance(restored, 1)!)).toBe('124093')
+    expect(cashAt(restored, 1)).toBe('124093')
     const html = exportHtml(await makeExport(restored, NOW, '0.1.0'), 'en')
     expect(html).toContain('Version 1, as accepted')
     expect(html).toContain('₹1,24,093')
@@ -296,10 +300,10 @@ describe('Astra review 2 (6 Dec 21:16): evidence and old files', () => {
     expect(r).toMatchObject({ ok: true, status: 'imported', covers: ['doc'] })
     const doc = (await repoB.get(JSON.parse(OLD).doc.id))!
     expect(await checkSeals(doc)).toEqual([{ n: 1, ok: true }])
-    const snap = docAtAcceptance(doc, 1)!
-    expect(computeBreakdown(snap)).toMatchObject({ status: 'ok' })
+    const snap = snapshotAt(doc, 1)!
+    expect(breakdownAt(snap)).toMatchObject({ status: 'ok' })
     // old seals did not record who confirmed: never attributed to anyone
-    expect(snap.confirmations.every((c) => c.by === null && c.at === null)).toBe(true)
+    expect(snap.confirmed.every((c) => c.by === null && c.at === null)).toBe(true)
     expect(exportHtml(await makeExport(doc, NOW, '0.1.0'), 'en')).toContain('not recorded')
   })
 
