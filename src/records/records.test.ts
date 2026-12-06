@@ -1,3 +1,4 @@
+import OLD_FILE from './fixtures/export-v1-633b561.json'
 import { describe, expect, it } from 'vitest'
 import { ulid } from 'ulid'
 import { apply, confirmationState, ExchangeRepo, KasautiDB, newCommandId, newExchangeDoc, type Command, type ExchangeDoc, type ExchangeEvent } from '../store'
@@ -270,5 +271,53 @@ describe('Astra review 6 Dec: records', () => {
     const text = JSON.stringify(await makeExport(d, NOW, '0.1.0'))
     const [a, b] = await Promise.all([importExport(repoB, text), importExport(repoB, text)])
     expect([a, b].map((r) => (r.ok ? r.status : r.problem)).sort()).toEqual(['already_here', 'imported'])
+  })
+})
+
+describe('Astra review 2 (6 Dec 21:16): evidence and old files', () => {
+  it('terms/2: removing a confirmation, changing owner→helper, or changing only the time each breaks the seal', async () => {
+    const d = await accepted()
+    expect(await checkSeals(d)).toEqual([{ n: 1, ok: true }])
+    const k = d.confirmations[0]!.key
+    const removed = { ...d, confirmations: d.confirmations.filter((c) => c.key !== k) }
+    const helper = { ...d, confirmations: d.confirmations.map((c) => (c.key === k ? { ...c, by: 'operator' as const } : c)) }
+    const time = { ...d, confirmations: d.confirmations.map((c) => (c.key === k ? { ...c, at: '2026-12-06T15:00:01.000Z' } : c)) }
+    for (const t of [removed, helper, time]) expect(await checkSeals(t)).toEqual([{ n: 1, ok: false, problem: 'terms_changed' }])
+  })
+
+  /** Made by commit 633b561's own code (format export/1, seal terms/1), stored unchanged. */
+  const OLD = JSON.stringify(OLD_FILE, null, 1)
+
+  it('a genuine export made by commit 633b561 (export/1, terms/1) still verifies and restores', async () => {
+    const v = await verifyExport(OLD)
+    expect(v).toMatchObject({ ok: true, format: 'kasauti-export/1', covers: ['doc'] })
+    const repoB = new ExchangeRepo(new KasautiDB(`old-${ulid()}`), { now: () => NOW })
+    const r = await importExport(repoB, OLD)
+    expect(r).toMatchObject({ ok: true, status: 'imported', covers: ['doc'] })
+    const doc = (await repoB.get(JSON.parse(OLD).doc.id))!
+    expect(await checkSeals(doc)).toEqual([{ n: 1, ok: true }])
+    const snap = docAtAcceptance(doc, 1)!
+    expect(computeBreakdown(snap)).toMatchObject({ status: 'ok' })
+    // old seals did not record who confirmed: never attributed to anyone
+    expect(snap.confirmations.every((c) => c.by === null && c.at === null)).toBe(true)
+    expect(exportHtml(await makeExport(doc, NOW, '0.1.0'), 'en')).toContain('not recorded')
+  })
+
+  it('old export/1: a changed digit is still caught; exportedAt was not covered by that format (and says so)', async () => {
+    expect(await verifyExport(OLD.replace('"14100"', '"14101"'))).toMatchObject({ ok: false, problem: 'changed' })
+    expect(await verifyExport(OLD.replace(/"exportedAt": "[^"]+"/, '"exportedAt": "2030-01-01T00:00:00.000Z"'))).toMatchObject({ ok: true, covers: ['doc'] })
+  })
+
+  it('new exports are export/2 and cover exportedAt + appVersion', async () => {
+    const f = await makeExport(await accepted(), NOW, '0.1.0')
+    expect(f.format).toBe('kasauti-export/2')
+    expect(await verifyExport(JSON.stringify(f))).toMatchObject({ ok: true, covers: ['doc', 'exportedAt', 'appVersion'] })
+    expect(await verifyExport(JSON.stringify({ ...f, format: 'kasauti-export/1' }))).toMatchObject({ ok: false, problem: 'changed' })
+  })
+
+  it('terms/1 seal (old) still checks key + value: a missing confirmation breaks it', async () => {
+    const doc = (await verifyExport(OLD) as { doc: ExchangeDoc }).doc
+    const k = doc.confirmations[0]!.key
+    expect(await checkSeals({ ...doc, confirmations: doc.confirmations.filter((c) => c.key !== k) })).toEqual([{ n: 1, ok: false, problem: 'terms_changed' }])
   })
 })

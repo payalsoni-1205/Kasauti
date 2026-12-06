@@ -93,10 +93,15 @@ export async function checkSeals(doc: ExchangeDoc): Promise<SealCheck[]> {
     }
     // While the accepted version is the latest, nothing it rests on may differ from the snapshot either.
     if (doc.versions.at(-1)?.n === v.n) {
-      const t = JSON.parse(v.sealed.terms) as { pieces: unknown; rate: unknown; confirmed: { key: string; value: string }[] }
-      const nowValues = confirmationState(doc).fields.map((f) => ({ key: f.key, value: f.value }))
-      const thenValues = t.confirmed.map((c) => ({ key: c.key, value: c.value }))
-      if (canonical(t.pieces) !== canonical(doc.pieces) || canonical(t.rate) !== canonical(doc.rate) || canonical(thenValues) !== canonical(nowValues)) {
+      const t = JSON.parse(v.sealed.terms) as { format: string; pieces: unknown; rate: unknown; confirmed: { key: string; value: string; by?: unknown; at?: unknown }[] }
+      const full = t.format !== 'kasauti-terms/1' // /1 sealed only key + value; /2 also who and when
+      const now = confirmationState(doc).fields.map((f) => {
+        const c = doc.confirmations.find((x) => x.key === f.key && x.value === f.value)
+        // A missing confirmation is evidence too: it must fail, never be filled in from the field.
+        return full ? { key: f.key, value: f.value, by: c?.by ?? null, at: c?.at ?? null } : { key: f.key, value: c ? c.value : null }
+      })
+      const then = t.confirmed.map((c) => (full ? { key: c.key, value: c.value, by: c.by ?? null, at: c.at ?? null } : { key: c.key, value: c.value }))
+      if (canonical(t.pieces) !== canonical(doc.pieces) || canonical(t.rate) !== canonical(doc.rate) || canonical(then) !== canonical(now)) {
         out.push({ n: v.n, ok: false, problem: 'terms_changed' })
         continue
       }
@@ -122,7 +127,8 @@ export function docAtAcceptance(doc: ExchangeDoc, n: number): ExchangeDoc | null
     pieces: t.pieces,
     rate: t.rate,
     versions: doc.versions.filter((x) => x.n <= n),
-    confirmations: t.confirmed.map((c) => ({ key: c.key, value: c.value, by: c.by ?? 'owner', at: c.at ?? '' })),
+    // Old (terms/1) seals did not record who or when: keep that as "not recorded", never guess.
+    confirmations: t.confirmed.map((c) => ({ key: c.key, value: c.value, by: c.by ?? null, at: c.at ?? null })),
     events: doc.events,
   }
 }

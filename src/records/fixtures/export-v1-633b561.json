@@ -1,0 +1,258 @@
+{
+ "format": "kasauti-export/1",
+ "exportedAt": "2026-12-06T15:00:00.000Z",
+ "appVersion": "0.1.0",
+ "doc": {
+  "schemaVersion": 1,
+  "id": "01M960KF3S3Q8CW4N3VTYKM9TN",
+  "rev": 23,
+  "createdAt": "2026-12-06T15:00:00.000Z",
+  "lang": "hi",
+  "people": {
+   "ownerLabel": ""
+  },
+  "pieces": [
+   {
+    "id": "01M960KF3T0N057PG0GP58D4N4",
+    "side": "old",
+    "description": "bangles",
+    "grossWeight": {
+     "value": "30",
+     "unit": "g"
+    },
+    "netWeight": null,
+    "nonGold": "none",
+    "evidence": [
+     {
+      "id": "01M960KF3TM5Z4Q8KKFP3F9D6X",
+      "kind": "shop_declared",
+      "finenessPpt": "833",
+      "date": null,
+      "method": null,
+      "source": "shop",
+      "simulated": false,
+      "enteredBy": "jeweller"
+     }
+    ]
+   },
+   {
+    "id": "01M960KF3TVEW1RA8HRA3HFTVQ",
+    "side": "old",
+    "description": "chain",
+    "grossWeight": {
+     "value": "10",
+     "unit": "g"
+    },
+    "netWeight": null,
+    "nonGold": "none",
+    "evidence": [
+     {
+      "id": "01M960KF3TXDYJCR5PSK6K8QH6",
+      "kind": "shop_declared",
+      "finenessPpt": "916",
+      "date": null,
+      "method": null,
+      "source": "shop",
+      "simulated": false,
+      "enteredBy": "jeweller"
+     }
+    ]
+   },
+   {
+    "id": "01M960KF3TP6YJ9ZA0JFTNEZHM",
+    "side": "new",
+    "description": "necklace",
+    "grossWeight": {
+     "value": "40",
+     "unit": "g"
+    },
+    "netWeight": null,
+    "nonGold": "none",
+    "evidence": [
+     {
+      "id": "01M960KF3TXHMXF7PT13FPPKMR",
+      "kind": "shop_declared",
+      "finenessPpt": "916",
+      "date": null,
+      "method": null,
+      "source": "shop",
+      "simulated": false,
+      "enteredBy": "jeweller"
+     }
+    ]
+   }
+  ],
+  "rate": {
+   "price": "14100",
+   "weightBasisGrams": "1",
+   "finenessBasisPpt": "1000",
+   "taxIncluded": false,
+   "source": "sample rate",
+   "observedAt": "2026-12-06T15:00:00.000Z",
+   "synthetic": true
+  },
+  "versions": [
+   {
+    "n": 1,
+    "parentN": null,
+    "createdAt": "2026-12-06T15:00:00.000Z",
+    "oldGold": [
+     {
+      "kind": "fineness_deduction",
+      "pieceId": "01M960KF3T0N057PG0GP58D4N4",
+      "deductionPct": "2",
+      "deductionBase": "value"
+     },
+     {
+      "kind": "fineness_deduction",
+      "pieceId": "01M960KF3TVEW1RA8HRA3HFTVQ",
+      "deductionPct": "2",
+      "deductionBase": "value"
+     }
+    ],
+    "newPieces": [
+     {
+      "pieceId": "01M960KF3TP6YJ9ZA0JFTNEZHM",
+      "goldRupeesPerGram": null,
+      "making": {
+       "kind": "pct_of_gold",
+       "pct": "12"
+      },
+      "wastagePctOfWeight": null
+     }
+    ],
+    "gst": {
+     "kind": "pct",
+     "pct": "3",
+     "base": "gold_plus_making"
+    },
+    "otherCharges": [],
+    "shopQuoted": {
+     "billTotal": "595977",
+     "credit": "471885",
+     "cash": "124093"
+    },
+    "termsHash": "6348300b42c4e74bcc5fce3c2c1992d8d79b95259acba23ee920b5c81e873cf3",
+    "sealed": {
+     "terms": "{\"confirmed\":[{\"key\":\"rate.price\",\"value\":\"14100/1g@1000|tax:excl|src:sample rate|synthetic:true\"},{\"key\":\"piece.01M960KF3T0N057PG0GP58D4N4.grossWeight\",\"value\":\"30\"},{\"key\":\"piece.01M960KF3T0N057PG0GP58D4N4.nonGold\",\"value\":\"none\"},{\"key\":\"piece.01M960KF3T0N057PG0GP58D4N4.evidence.01M960KF3TM5Z4Q8KKFP3F9D6X.fineness\",\"value\":\"833|shop_declared\"},{\"key\":\"piece.01M960KF3TVEW1RA8HRA3HFTVQ.grossWeight\",\"value\":\"10\"},{\"key\":\"piece.01M960KF3TVEW1RA8HRA3HFTVQ.nonGold\",\"value\":\"none\"},{\"key\":\"piece.01M960KF3TVEW1RA8HRA3HFTVQ.evidence.01M960KF3TXDYJCR5PSK6K8QH6.fineness\",\"value\":\"916|shop_declared\"},{\"key\":\"piece.01M960KF3TP6YJ9ZA0JFTNEZHM.grossWeight\",\"value\":\"40\"},{\"key\":\"piece.01M960KF3TP6YJ9ZA0JFTNEZHM.nonGold\",\"value\":\"none\"},{\"key\":\"piece.01M960KF3TP6YJ9ZA0JFTNEZHM.evidence.01M960KF3TXHMXF7PT13FPPKMR.fineness\",\"value\":\"916|shop_declared\"},{\"key\":\"quote.old.01M960KF3T0N057PG0GP58D4N4.deductionPct\",\"value\":\"2|value\"},{\"key\":\"quote.old.01M960KF3TVEW1RA8HRA3HFTVQ.deductionPct\",\"value\":\"2|value\"},{\"key\":\"quote.new.01M960KF3TP6YJ9ZA0JFTNEZHM.making\",\"value\":\"pct_of_gold:12\"},{\"key\":\"quote.gst\",\"value\":\"pct:3\"},{\"key\":\"quote.shop.billTotal\",\"value\":\"595977\"},{\"key\":\"quote.shop.credit\",\"value\":\"471885\"},{\"key\":\"quote.shop.cash\",\"value\":\"124093\"}],\"engine\":\"kasauti-engine/1 (A: src/engine)\",\"exchangeId\":\"01M960KF3S3Q8CW4N3VTYKM9TN\",\"format\":\"kasauti-terms/1\",\"pieces\":[{\"description\":\"bangles\",\"evidence\":[{\"date\":null,\"enteredBy\":\"jeweller\",\"finenessPpt\":\"833\",\"id\":\"01M960KF3TM5Z4Q8KKFP3F9D6X\",\"kind\":\"shop_declared\",\"method\":null,\"simulated\":false,\"source\":\"shop\"}],\"grossWeight\":{\"unit\":\"g\",\"value\":\"30\"},\"id\":\"01M960KF3T0N057PG0GP58D4N4\",\"netWeight\":null,\"nonGold\":\"none\",\"side\":\"old\"},{\"description\":\"chain\",\"evidence\":[{\"date\":null,\"enteredBy\":\"jeweller\",\"finenessPpt\":\"916\",\"id\":\"01M960KF3TXDYJCR5PSK6K8QH6\",\"kind\":\"shop_declared\",\"method\":null,\"simulated\":false,\"source\":\"shop\"}],\"grossWeight\":{\"unit\":\"g\",\"value\":\"10\"},\"id\":\"01M960KF3TVEW1RA8HRA3HFTVQ\",\"netWeight\":null,\"nonGold\":\"none\",\"side\":\"old\"},{\"description\":\"necklace\",\"evidence\":[{\"date\":null,\"enteredBy\":\"jeweller\",\"finenessPpt\":\"916\",\"id\":\"01M960KF3TXHMXF7PT13FPPKMR\",\"kind\":\"shop_declared\",\"method\":null,\"simulated\":false,\"source\":\"shop\"}],\"grossWeight\":{\"unit\":\"g\",\"value\":\"40\"},\"id\":\"01M960KF3TP6YJ9ZA0JFTNEZHM\",\"netWeight\":null,\"nonGold\":\"none\",\"side\":\"new\"}],\"rate\":{\"finenessBasisPpt\":\"1000\",\"observedAt\":\"2026-12-06T15:00:00.000Z\",\"price\":\"14100\",\"source\":\"sample rate\",\"synthetic\":true,\"taxIncluded\":false,\"weightBasisGrams\":\"1\"},\"version\":{\"createdAt\":\"2026-12-06T15:00:00.000Z\",\"gst\":{\"base\":\"gold_plus_making\",\"kind\":\"pct\",\"pct\":\"3\"},\"n\":1,\"newPieces\":[{\"goldRupeesPerGram\":null,\"making\":{\"kind\":\"pct_of_gold\",\"pct\":\"12\"},\"pieceId\":\"01M960KF3TP6YJ9ZA0JFTNEZHM\",\"wastagePctOfWeight\":null}],\"oldGold\":[{\"deductionBase\":\"value\",\"deductionPct\":\"2\",\"kind\":\"fineness_deduction\",\"pieceId\":\"01M960KF3T0N057PG0GP58D4N4\"},{\"deductionBase\":\"value\",\"deductionPct\":\"2\",\"kind\":\"fineness_deduction\",\"pieceId\":\"01M960KF3TVEW1RA8HRA3HFTVQ\"}],\"otherCharges\":[],\"parentN\":null,\"shopQuoted\":{\"billTotal\":\"595977\",\"cash\":\"124093\",\"credit\":\"471885\"}}}"
+    }
+   }
+  ],
+  "events": [
+   {
+    "id": "01M960KF3WEHN3N2P4EPNGVE7Z",
+    "at": "2026-12-06T15:00:00.000Z",
+    "type": "accepted",
+    "n": 1,
+    "termsHash": "6348300b42c4e74bcc5fce3c2c1992d8d79b95259acba23ee920b5c81e873cf3",
+    "by": "owner"
+   }
+  ],
+  "drafts": [],
+  "confirmations": [
+   {
+    "key": "rate.price",
+    "value": "14100/1g@1000|tax:excl|src:sample rate|synthetic:true",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3T0N057PG0GP58D4N4.grossWeight",
+    "value": "30",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3T0N057PG0GP58D4N4.nonGold",
+    "value": "none",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3T0N057PG0GP58D4N4.evidence.01M960KF3TM5Z4Q8KKFP3F9D6X.fineness",
+    "value": "833|shop_declared",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3TVEW1RA8HRA3HFTVQ.grossWeight",
+    "value": "10",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3TVEW1RA8HRA3HFTVQ.nonGold",
+    "value": "none",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3TVEW1RA8HRA3HFTVQ.evidence.01M960KF3TXDYJCR5PSK6K8QH6.fineness",
+    "value": "916|shop_declared",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3TP6YJ9ZA0JFTNEZHM.grossWeight",
+    "value": "40",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3TP6YJ9ZA0JFTNEZHM.nonGold",
+    "value": "none",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "piece.01M960KF3TP6YJ9ZA0JFTNEZHM.evidence.01M960KF3TXHMXF7PT13FPPKMR.fineness",
+    "value": "916|shop_declared",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "quote.old.01M960KF3T0N057PG0GP58D4N4.deductionPct",
+    "value": "2|value",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "quote.old.01M960KF3TVEW1RA8HRA3HFTVQ.deductionPct",
+    "value": "2|value",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "quote.new.01M960KF3TP6YJ9ZA0JFTNEZHM.making",
+    "value": "pct_of_gold:12",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "quote.gst",
+    "value": "pct:3",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "quote.shop.billTotal",
+    "value": "595977",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "quote.shop.credit",
+    "value": "471885",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   },
+   {
+    "key": "quote.shop.cash",
+    "value": "124093",
+    "at": "2026-12-06T15:00:00.000Z",
+    "by": "operator"
+   }
+  ]
+ },
+ "exportHash": "d42c52b2bb1e842ad939cf06a47763bffef8fa3c42b458ffb8c49b356daaed16"
+}

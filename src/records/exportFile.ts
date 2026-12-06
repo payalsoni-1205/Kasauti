@@ -11,10 +11,17 @@ import { ExchangeDoc, type ExchangeRepo } from '../store'
 import { formatIndian } from '../screens/entry/numbers'
 import { canonical, checkSeals, docAtAcceptance, sha256, shortHash, type SealCheck } from './seal'
 
-export const EXPORT_FORMAT = 'kasauti-export/1'
+/** Current format. /2 fingerprints exportedAt + appVersion + doc; /1 (files made before 6 Dec 21:10) fingerprints doc only. */
+export const EXPORT_FORMAT = 'kasauti-export/2'
+export const EXPORT_FORMAT_V1 = 'kasauti-export/1'
+const COVERS = { [EXPORT_FORMAT_V1]: ['doc'], [EXPORT_FORMAT]: ['doc', 'exportedAt', 'appVersion'] } as const
+/** Each version is checked with the rule it was written with. */
+function hashInput(f: Partial<ExportFile> & { format: string }) {
+  return f.format === EXPORT_FORMAT_V1 ? { format: f.format, doc: f.doc } : { format: f.format, exportedAt: f.exportedAt, appVersion: f.appVersion, doc: f.doc }
+}
 
 export interface ExportFile {
-  format: typeof EXPORT_FORMAT
+  format: typeof EXPORT_FORMAT | typeof EXPORT_FORMAT_V1
   exportedAt: string
   appVersion: string
   doc: ExchangeDoc
@@ -23,14 +30,14 @@ export interface ExportFile {
 }
 
 export async function makeExport(doc: ExchangeDoc, now: string, appVersion: string): Promise<ExportFile> {
-  const exportHash = await sha256(canonical({ format: EXPORT_FORMAT, exportedAt: now, appVersion, doc }))
+  const exportHash = await sha256(canonical(hashInput({ format: EXPORT_FORMAT, exportedAt: now, appVersion, doc })))
   return { format: EXPORT_FORMAT, exportedAt: now, appVersion, doc, exportHash }
 }
 
 export const exportFileName = (doc: ExchangeDoc, ext: 'json' | 'html') => `kasauti-${doc.createdAt.slice(0, 10)}-${doc.id.slice(-6).toLowerCase()}.${ext}`
 
 export type Verified =
-  | { ok: true; doc: ExchangeDoc; exportHash: string; seals: SealCheck[] }
+  | { ok: true; doc: ExchangeDoc; exportHash: string; seals: SealCheck[]; format: string; /** what the fingerprint protects */ covers: readonly string[] }
   | { ok: false; problem: 'not_json' | 'not_kasauti' | 'invalid' | 'changed' | 'seal_broken'; detail?: string }
 
 /** Check a file's text: format, schema, export hash, and every seal inside. Never trusts the file. */
@@ -42,19 +49,19 @@ export async function verifyExport(text: string): Promise<Verified> {
     return { ok: false, problem: 'not_json' }
   }
   const f = raw as Partial<ExportFile>
-  if (!f || typeof f !== 'object' || f.format !== EXPORT_FORMAT || typeof f.exportHash !== 'string') return { ok: false, problem: 'not_kasauti' }
+  if (!f || typeof f !== 'object' || (f.format !== EXPORT_FORMAT && f.format !== EXPORT_FORMAT_V1) || typeof f.exportHash !== 'string') return { ok: false, problem: 'not_kasauti' }
   // Hash what the file says first: any edit (even one that still looks valid) is caught here.
   // The fingerprint shows the file is unchanged since export. It does not prove who made it.
-  if ((await sha256(canonical({ format: EXPORT_FORMAT, exportedAt: f.exportedAt, appVersion: f.appVersion, doc: f.doc }))) !== f.exportHash) return { ok: false, problem: 'changed' }
+  if ((await sha256(canonical(hashInput(f as ExportFile)))) !== f.exportHash) return { ok: false, problem: 'changed' }
   const parsed = ExchangeDoc.safeParse(f.doc)
   if (!parsed.success) return { ok: false, problem: 'invalid', detail: parsed.error.issues[0]?.message ?? '' }
   const seals = await checkSeals(parsed.data)
   if (seals.some((s) => !s.ok)) return { ok: false, problem: 'seal_broken', detail: seals.filter((s) => !s.ok).map((s) => `v${s.n}`).join(', ') }
-  return { ok: true, doc: parsed.data, exportHash: f.exportHash, seals }
+  return { ok: true, doc: parsed.data, exportHash: f.exportHash, seals, format: f.format!, covers: COVERS[f.format as keyof typeof COVERS] }
 }
 
 export type ImportResult =
-  | { ok: true; status: 'imported' | 'already_here'; doc: ExchangeDoc }
+  | { ok: true; status: 'imported' | 'already_here'; doc: ExchangeDoc; covers: readonly string[] }
   | { ok: false; problem: Exclude<Verified, { ok: true }>['problem'] | 'conflict'; detail?: string }
 
 /**
@@ -67,7 +74,7 @@ export async function importExport(repo: ExchangeRepo, text: string): Promise<Im
   const compare = async () => {
     const here = await repo.get(v.doc.id).catch(() => null)
     if (!here) return null
-    return canonical(here) === canonical(v.doc) ? ({ ok: true, status: 'already_here', doc: here } as const) : ({ ok: false, problem: 'conflict' } as const)
+    return canonical(here) === canonical(v.doc) ? ({ ok: true, status: 'already_here', doc: here, covers: v.covers } as const) : ({ ok: false, problem: 'conflict' } as const)
   }
   const existing = await compare()
   if (existing) return existing
@@ -77,7 +84,7 @@ export async function importExport(repo: ExchangeRepo, text: string): Promise<Im
     // Another import of the same id won the race between the check and the insert: never overwrite.
     return (await compare()) ?? { ok: false, problem: 'conflict' }
   }
-  return { ok: true, status: 'imported', doc: v.doc }
+  return { ok: true, status: 'imported', doc: v.doc, covers: v.covers }
 }
 
 // ---------------------------------------------------------------- readable HTML view
@@ -101,7 +108,9 @@ export function exportHtml(file: ExportFile, lang: 'hi' | 'en'): string {
   const section = (title: string, d: ExchangeDoc) => {
     const b = computeBreakdown(d)
     const lines = b.status === 'ok' ? explain(b.breakdown, d, lang).lines.map((l) => `<li>${esc(l.text)}</li>`).join('') : `<li>${esc(T('Breakdown not available: values not all confirmed.', 'हिसाब उपलब्ध नहीं: सभी मानों की पुष्टि नहीं हुई।'))}</li>`
-    return `<h2>${esc(title)}</h2><ol>${lines}</ol>`
+    const who = (by: string | null) => (by === 'owner' ? T('owner', 'मालिक') : by === 'operator' ? T('helper', 'सहायक') : T('not recorded', 'दर्ज नहीं'))
+    const conf = d.confirmations.length ? `<p><small>${T('Confirmed by', 'पुष्टि की')}: ${esc([...new Set(d.confirmations.map((c) => who(c.by)))].join(', '))}</small></p>` : ''
+    return `<h2>${esc(title)}</h2><ol>${lines}</ol>${conf}`
   }
   const latest = doc.versions.at(-1)!
   const lines = [

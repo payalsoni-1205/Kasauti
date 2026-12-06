@@ -192,8 +192,9 @@ export type DraftSet = z.infer<typeof DraftSet>
 export const Confirmation = z.object({
   key: z.string().min(1),
   value: z.string(),
-  at: z.string(),
-  by: Role,
+  /** null = not recorded (only in a rebuilt snapshot of an old kasauti-terms/1 seal; new confirmations always set both). */
+  at: z.string().nullable(),
+  by: Role.nullable(),
 })
 export type Confirmation = z.infer<typeof Confirmation>
 
