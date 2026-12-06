@@ -11,11 +11,12 @@
 import { ulid } from 'ulid'
 import { KasautiDB } from './db'
 import { apply, type Command, type RejectCode } from './reducer'
+import { sha256 } from '../records/seal'
 import { ExchangeDoc } from './types'
 
 export type DispatchResult =
   | { ok: true; doc: ExchangeDoc; duplicate: boolean }
-  | { ok: false; code: RejectCode | 'not_found' | 'stale_rev' | 'invalid_doc'; message: string }
+  | { ok: false; code: RejectCode | 'not_found' | 'stale_rev' | 'invalid_doc' | 'bad_seal'; message: string }
 
 export interface Clock {
   now(): string
@@ -44,6 +45,7 @@ export function newExchangeDoc(clock: Clock = systemClock, lang: ExchangeDoc['la
         otherCharges: [],
         shopQuoted: {},
         termsHash: null,
+        sealed: null,
       },
     ],
     events: [],
@@ -90,6 +92,9 @@ export class ExchangeRepo {
   }
 
   async dispatch(docId: string, expectedRev: number, commandId: string, cmd: Command): Promise<DispatchResult> {
+    if (cmd.type === 'accept' && (await sha256(cmd.terms)) !== cmd.termsHash) {
+      return { ok: false, code: 'bad_seal', message: 'the seal does not match the terms' }
+    }
     return this.db.transaction('rw', this.db.docs, this.db.commands, async (): Promise<DispatchResult> => {
       const row = await this.db.docs.get(docId)
       if (!row) return { ok: false, code: 'not_found', message: 'exchange not found' }

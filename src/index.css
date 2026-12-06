@@ -85,3 +85,10 @@ button:disabled { opacity: 0.6; }
 .suggestion.conflict, .suggestion.review { opacity: 0.85; }
 .suggestion .value { font-size: 1.15rem; font-weight: 700; }
 .fill { width: auto; white-space: nowrap; margin: 0; }
+
+/* ---- records (B: seal, events, export) ---- */
+.btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn-grid .secondary { margin: 0; font-size: 0.85rem; min-height: 52px; }
+.ok-text { color: var(--ok); font-weight: 700; }
+.file-btn { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 48px; box-sizing: border-box; cursor: pointer; font-size: 0.9rem; }
+code { font-size: 0.8rem; }
