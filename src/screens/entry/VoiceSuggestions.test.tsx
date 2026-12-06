@@ -36,7 +36,10 @@ describe('voice suggestions on the Confirm step', () => {
   it('ready + one field → a Replace button that shows both values; manual list still there', () => {
     const h = html(withDrafts(golden(), [d({ sourceText: 'GST 5 percent' })]))
     expect(h).toContain('“GST 5 percent”')
-    expect(h).toContain('Replace 3 with 5')
+    expect(h).toContain('Now:')
+    expect(h).toContain('3% (on gold + making)')
+    expect(h).toContain('5% (on gold + making)')
+    expect(h).toContain('>Replace<')
     expect(h).toContain('data-testid="confirm-row"') // manual confirm list unchanged
   })
 
@@ -72,6 +75,8 @@ describe('voice suggestions on the Confirm step', () => {
 
   it('cash to the family is labelled', () => {
     const h = html(withDrafts(golden(), [d({ key: 'quote.shop.cash', unit: 'rupees', value: '5000', kind: undefined, direction: 'to_family' })]))
-    expect(h).toContain('₹5,000 to the family')
+    expect(h).toContain('family receives ₹5,000')
+    expect(h).toContain('Now:') // current shop cash
+    expect(h).toContain('family pays ₹1,24,093')
   })
 })

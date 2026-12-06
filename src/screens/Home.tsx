@@ -35,7 +35,8 @@ export function Home({ onOpen, persist, onPersist }: {
     if (!file) return
     const r = await importExport(repo, await file.text())
     if (r.ok) {
-      setNote(r.status === 'imported' ? 'File checked: genuine. Restored. · फ़ाइल सही है, वापस आ गई।' : 'File checked: genuine. Already on this phone. · फ़ाइल सही है, पहले से फ़ोन पर है।')
+      const scope = r.covers.includes('exportedAt') ? '' : ' (older file: export time not covered · पुरानी फ़ाइल: निर्यात समय शामिल नहीं)'
+      setNote((r.status === 'imported' ? 'File checked: unchanged since export. Restored. · फ़ाइल सही है, वापस आ गई।' : 'File checked: unchanged since export. Already on this phone. · फ़ाइल सही है, पहले से फ़ोन पर है।') + scope)
       setRows(await repo.list())
     } else {
       const why: Record<string, string> = {

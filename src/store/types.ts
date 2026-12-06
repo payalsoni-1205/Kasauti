@@ -192,10 +192,25 @@ export type DraftSet = z.infer<typeof DraftSet>
 export const Confirmation = z.object({
   key: z.string().min(1),
   value: z.string(),
-  at: z.string(),
+  /** When it was confirmed. Required: a current confirmation without a time is not evidence. */
+  at: z.string().min(1),
+  /** Who confirmed. Required. */
   by: Role,
 })
 export type Confirmation = z.infer<typeof Confirmation>
+
+/**
+ * A confirmation as recorded inside a seal. Seals made before kasauti-terms/2 did not record who or when:
+ * those stay null ("not recorded") and are never filled in. Used ONLY for historical snapshots
+ * (records/seal.ts snapshotAt), never inside an ExchangeDoc.
+ */
+export const HistoricalConfirmation = z.object({
+  key: z.string().min(1),
+  value: z.string(),
+  at: z.string().min(1).nullable(),
+  by: Role.nullable(),
+})
+export type HistoricalConfirmation = z.infer<typeof HistoricalConfirmation>
 
 export const ExchangeDoc = z.object({
   schemaVersion: z.literal(1),

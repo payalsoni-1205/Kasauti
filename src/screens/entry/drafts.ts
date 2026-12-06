@@ -16,7 +16,8 @@
  *     for an old-gold per-gram offer, and cash direction must be spoken or already entered.
  */
 import { ulid } from 'ulid'
-import { latestVersion, materialFields, type Command, type DraftSet, type ExchangeDoc, type NewPieceQuote, type OldGoldQuote, type Piece } from '../../store'
+import type { MaterialField } from '../../store'
+import { apply, latestVersion, materialFields, type Command, type DraftSet, type ExchangeDoc, type NewPieceQuote, type OldGoldQuote, type Piece } from '../../store'
 
 /** The draft fields B uses. Matches C's worker `Draft` (worker/src/extract/validate.ts); extra fields are ignored. */
 export interface VoiceDraft {
@@ -77,7 +78,8 @@ export type FillRefusal =
   | 'unsupported'
 
 export type FillPlan =
-  | { ok: true; cmd: Command; current: string | null; replaces: boolean }
+  /** before/after: the complete field (value + basis/sign notes), so the person sees exactly what changes. */
+  | { ok: true; cmd: Command; current: string | null; replaces: boolean; before: MaterialField | null; after: MaterialField }
   | { ok: false; reason: FillRefusal }
 
 const no = (reason: FillRefusal): FillPlan => ({ ok: false, reason })
@@ -98,11 +100,6 @@ export function changedSinceHeard(doc: ExchangeDoc, key: string, baseline: Reado
   return fieldValues(doc).get(key) !== baseline.get(key)
 }
 
-/** Current display value of a confirm field ("number" part), or null when the field is empty. */
-function currentNumber(doc: ExchangeDoc, key: string): string | null {
-  return materialFields(doc).find((f) => f.key === key)?.number ?? null
-}
-
 /**
  * Plan filling `targetKey` (a concrete confirm-field key, e.g. "piece.<id>.grossWeight") from `draft`.
  * `outdated` comes from latestDrafts().
@@ -117,10 +114,19 @@ export function planFill(doc: ExchangeDoc, draft: VoiceDraft, targetKey: string,
 
   const built = buildCommand()
   if (!built.ok) return built
-  const current = currentNumber(doc, targetKey)
-  if (current !== null && sameDecimal(current, signedValue())) return no('same_value')
-  if (current !== null && outdated) return no('would_overwrite')
-  return { ok: true, cmd: built.cmd, current, replaces: current !== null }
+  // Compare the COMPLETE field (e.g. price + per-grams + purity basis + GST; cash with its sign), not just the number.
+  const found = materialFields(doc).find((f) => f.key === targetKey) ?? null
+  // "GST included, amount unknown" is the default before anything is entered: treat it as an empty box.
+  const before = found && !(found.key === 'quote.gst' && found.value === 'included_unknown') ? found : null
+  const res = apply(doc, built.cmd, { now: '' })
+  if (!res.ok) return no('unsupported')
+  const after = materialFields(res.doc).find((f) => f.key === targetKey)
+  if (!after) return no('unsupported')
+  if (before && before.value === after.value) return no('same_value')
+  // Rule 7 as implemented: a field whose CURRENT value differs from when the drafts were heard is not replaced.
+  // (A value changed and changed back counts as unchanged; that is deliberate and tested.)
+  if (before && outdated) return no('would_overwrite')
+  return { ok: true, cmd: built.cmd, current: before?.number ?? null, replaces: before !== null, before, after }
 
   function signedValue() {
     return targetKey === 'quote.shop.cash' && draft.direction === 'to_family' && draft.value !== '0' ? `-${draft.value}` : draft.value
@@ -219,11 +225,6 @@ export function planFill(doc: ExchangeDoc, draft: VoiceDraft, targetKey: string,
     }
     return no('unsupported')
   }
-}
-
-function sameDecimal(a: string, b: string): boolean {
-  const norm = (s: string) => (s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s)
-  return norm(a) === norm(b)
 }
 
 export const REFUSAL_TEXT: Record<FillRefusal, { en: string; hi: string }> = {
