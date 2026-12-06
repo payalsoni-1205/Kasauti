@@ -3,7 +3,7 @@ import { ulid } from 'ulid'
 import { isOn } from '../../app/flags'
 import { computeBreakdown } from '../../engine/compute'
 import { exportFileName, exportHtml, makeExport } from '../../records/exportFile'
-import { checkSeals, prepareSeal, shortHash, type SealCheck } from '../../records/seal'
+import { checkSeals, docAtAcceptance, prepareSeal, shortHash, type SealCheck } from '../../records/seal'
 import { latestVersion, type Command, type ExchangeDoc, type ExchangeEvent, type Role } from '../../store'
 import { formatIndian, parseUserNumber, RUPEES, type Lang } from '../entry/numbers'
 import type { SendResult } from '../entry/useExchange'
@@ -27,7 +27,18 @@ export function RecordsPanel({ doc, send, busy, lang }: { doc: ExchangeDoc; send
   const [pay, setPay] = useState({ kind: 'deposit' as 'deposit' | 'refund' | 'final', raw: '' })
   const v = latestVersion(doc)!
   const accepted = v.termsHash !== null
-  const ready = computeBreakdown(doc).status === 'ok'
+  const bd = computeBreakdown(doc)
+  const cashKnown = bd.status === 'ok' && bd.breakdown.totals.cash.status === 'ok'
+  const ready = bd.status === 'ok' && cashKnown
+  /** What each accepted version said, from its own seal (never today's working data). */
+  const acceptedCash = doc.versions
+    .filter((x) => x.termsHash)
+    .map((x) => {
+      const snap = docAtAcceptance(doc, x.n)
+      const b = snap ? computeBreakdown(snap) : null
+      const c = b?.status === 'ok' ? b.breakdown.totals.cash : null
+      return { n: x.n, hash: x.termsHash!, cash: c?.status === 'ok' ? c.rupees : null }
+    })
   const oldIds = doc.pieces.filter((p) => p.side === 'old').map((p) => p.id)
   const given = new Set(doc.events.flatMap((e) => (e.type === 'surrendered' ? e.pieceIds : [])))
 
@@ -85,7 +96,13 @@ export function RecordsPanel({ doc, send, busy, lang }: { doc: ExchangeDoc; send
           </>
         ) : (
           <>
-            <p className="muted small">{ready ? T(lang, 'Everything is confirmed. Accepting locks these exact terms with a seal.', 'सब पुष्टि हो गई। स्वीकार करने पर ये शर्तें सील से बंद हो जाएँगी।') : T(lang, 'Confirm every value first (Confirm step).', 'पहले हर मान की पुष्टि करें।')}</p>
+            <p className="muted small" data-testid="accept-hint">
+              {ready
+                ? T(lang, 'Everything is confirmed. Accepting locks these exact terms with a seal.', 'सब पुष्टि हो गई। स्वीकार करने पर ये शर्तें सील से बंद हो जाएँगी।')
+                : bd.status === 'ok' && !cashKnown
+                  ? T(lang, 'The final cash amount is not known (e.g. GST amount unknown). Get it from the shop before accepting.', 'अंतिम नकद राशि पता नहीं (जैसे जीएसटी राशि)। स्वीकार करने से पहले दुकान से पूछें।')
+                  : T(lang, 'Confirm every value first (Confirm step).', 'पहले हर मान की पुष्टि करें।')}
+            </p>
             <label className="field inline">
               {T(lang, 'Accepted by:', 'स्वीकार करने वाले:')}
               <select value={by} onChange={(e) => setBy(e.target.value as Role)}>
@@ -99,6 +116,20 @@ export function RecordsPanel({ doc, send, busy, lang }: { doc: ExchangeDoc; send
           </>
         )}
       </div>
+
+      {acceptedCash.length > 0 && (
+        <div className="card" data-testid="accepted-versions">
+          <h3>{T(lang, 'Accepted versions (as sealed)', 'स्वीकार किए गए संस्करण (सील के अनुसार)')}</h3>
+          <ul className="list small">
+            {acceptedCash.map((a) => (
+              <li key={a.n} data-testid="accepted-version">
+                {T(lang, `Version ${a.n}`, `संस्करण ${a.n}`)} · <code>{shortHash(a.hash)}</code> ·{' '}
+                {a.cash === null ? '—' : a.cash.startsWith('-') ? T(lang, `family receives ₹${formatIndian(a.cash.slice(1))}`, `परिवार को ₹${formatIndian(a.cash.slice(1))} मिलेंगे`) : T(lang, `family pays ₹${formatIndian(a.cash)}`, `परिवार ₹${formatIndian(a.cash)} देगा`)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="card">
         <h3>{T(lang, 'What happened', 'क्या हुआ')}</h3>

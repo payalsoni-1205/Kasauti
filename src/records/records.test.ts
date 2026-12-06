@@ -3,7 +3,7 @@ import { ulid } from 'ulid'
 import { apply, confirmationState, ExchangeRepo, KasautiDB, newCommandId, newExchangeDoc, type Command, type ExchangeDoc, type ExchangeEvent } from '../store'
 import { goldenCaseCommands } from '../screens/entry/golden'
 import { computeBreakdown } from '../engine/compute'
-import { canonical, checkSeals, prepareSeal, sha256, termsText } from './seal'
+import { canonical, checkSeals, docAtAcceptance, prepareSeal, sha256, termsText } from './seal'
 import { exportHtml, importExport, makeExport, verifyExport } from './exportFile'
 
 const NOW = '2026-12-06T15:00:00.000Z'
@@ -198,5 +198,77 @@ describe('export, verify, import (2-B2, 2-B3)', () => {
     const c = confirmAll(golden())
     const d = await accepted(c)
     expect(d.versions[0]!.sealed!.terms).toBe(termsText(c, 1))
+  })
+})
+
+describe('Astra review 6 Dec: records', () => {
+  const cashOf = (d: ExchangeDoc) => {
+    const b = computeBreakdown(d)
+    return b.status === 'ok' && b.breakdown.totals.cash.status === 'ok' ? b.breakdown.totals.cash.rupees : null
+  }
+
+  it('v1 keeps its accepted amount after v2 changes the rate, through export and restore', async () => {
+    const d1 = await accepted()
+    expect(cashOf(docAtAcceptance(d1, 1)!)).toBe('124093')
+    const v2 = confirmAll(run(d1, { type: 'reviseQuote' }, { type: 'setRate', rate: { ...d1.rate!, price: '15000' } }))
+    expect(cashOf(v2)).not.toBe('124093') // v2 is different now
+    const repoB = new ExchangeRepo(new KasautiDB(`v1-${ulid()}`), { now: () => NOW })
+    const r = await importExport(repoB, JSON.stringify(await makeExport(v2, NOW, '0.1.0')))
+    expect(r).toMatchObject({ ok: true, status: 'imported' })
+    const restored = (await repoB.get(v2.id))!
+    expect(cashOf(docAtAcceptance(restored, 1)!)).toBe('124093')
+    const html = exportHtml(await makeExport(restored, NOW, '0.1.0'), 'en')
+    expect(html).toContain('Version 1, as accepted')
+    expect(html).toContain('₹1,24,093')
+    expect(html).toContain('Version 2 (open, not accepted)')
+  })
+
+  it('seal covers rate, pieces and confirmations while v1 is latest; who/when is sealed', async () => {
+    const d = await accepted()
+    const t = JSON.parse(d.versions[0]!.sealed!.terms)
+    expect(t.confirmed[0]).toMatchObject({ by: 'owner', at: NOW })
+    const rateTampered = { ...d, rate: { ...d.rate!, price: '15000' } }
+    expect(await checkSeals(rateTampered)).toEqual([{ n: 1, ok: false, problem: 'terms_changed' }])
+    const pieceTampered = { ...d, pieces: d.pieces.map((p, i) => (i === 0 ? { ...p, grossWeight: { value: '31', unit: 'g' as const } } : p)) }
+    expect(await checkSeals(pieceTampered)).toEqual([{ n: 1, ok: false, problem: 'terms_changed' }])
+  })
+
+  it('unknown final cash blocks acceptance (GST included, amount unknown)', async () => {
+    const d = confirmAll(run(golden(), { type: 'editQuote', n: 1, patch: { gst: { kind: 'included_unknown' } } }))
+    const s = await prepareSeal(d, 1)
+    expect(apply(d, { type: 'accept', n: 1, terms: s.terms, termsHash: s.termsHash, by: 'owner', eventId: ulid() })).toMatchObject({ ok: false, code: 'cash_unknown' })
+  })
+
+  it('the same gold cannot be handed over twice', async () => {
+    const a = await accepted()
+    const d = run(a, { type: 'recordEvent', event: ev({ type: 'surrendered', pieceIds: [oldIds(a)[0]!], by: 'owner' }) })
+    const first = d.events.find((e) => e.type === 'surrendered')!
+    const piece = (first as { pieceIds: string[] }).pieceIds[0]!
+    expect(apply(d, { type: 'recordEvent', event: ev({ type: 'surrendered', pieceIds: [piece], by: 'owner' }) })).toMatchObject({ ok: false, code: 'event_not_allowed' })
+    expect(apply(d, { type: 'recordEvent', event: ev({ type: 'surrendered', pieceIds: [oldIds(d)[1], oldIds(d)[1]], by: 'owner' }) }).ok).toBe(false)
+  })
+
+  it('walk-away closes the exchange: no accept, hand-over or payments after it, except a refund', async () => {
+    const c = confirmAll(golden())
+    const w = run(c, { type: 'recordEvent', event: ev({ type: 'walked_away' }) })
+    const s = await prepareSeal(w, 1)
+    expect(apply(w, { type: 'accept', n: 1, terms: s.terms, termsHash: s.termsHash, by: 'owner', eventId: ulid() }).ok).toBe(false)
+    expect(apply(w, { type: 'recordEvent', event: ev({ type: 'payment', kind: 'deposit', rupees: '100', n: null }) }).ok).toBe(false)
+    expect(apply(w, { type: 'recordEvent', event: ev({ type: 'inspected', pieceIds: oldIds(w), by: 'owner' }) }).ok).toBe(false)
+    expect(apply(w, { type: 'recordEvent', event: ev({ type: 'payment', kind: 'refund', rupees: '100', n: null }) }).ok).toBe(true)
+  })
+
+  it('export fingerprint covers exportedAt and appVersion too', async () => {
+    const f = await makeExport(await accepted(), NOW, '0.1.0')
+    expect(await verifyExport(JSON.stringify({ ...f, exportedAt: '2030-01-01T00:00:00.000Z' }))).toMatchObject({ ok: false, problem: 'changed' })
+    expect(await verifyExport(JSON.stringify({ ...f, appVersion: '9.9.9' }))).toMatchObject({ ok: false, problem: 'changed' })
+  })
+
+  it('two imports of the same new file racing: one imported, the other already here, nothing overwritten', async () => {
+    const d = await accepted()
+    const repoB = new ExchangeRepo(new KasautiDB(`race-${ulid()}`), { now: () => NOW })
+    const text = JSON.stringify(await makeExport(d, NOW, '0.1.0'))
+    const [a, b] = await Promise.all([importExport(repoB, text), importExport(repoB, text)])
+    expect([a, b].map((r) => (r.ok ? r.status : r.problem)).sort()).toEqual(['already_here', 'imported'])
   })
 })

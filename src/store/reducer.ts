@@ -10,6 +10,7 @@
  */
 import { confirmationState, materialFields, missingForBreakdown } from './fields'
 import { termsText } from '../records/seal'
+import { computeBreakdown } from '../engine/compute'
 import type { DraftSet, ExchangeDoc, ExchangeEvent, NewPieceQuote, OldGoldQuote, Piece, QuoteVersion, RateSnapshot, Role } from './types'
 
 export type QuotePatch = Partial<Pick<QuoteVersion, 'oldGold' | 'newPieces' | 'gst' | 'otherCharges' | 'shopQuoted'>>
@@ -52,6 +53,7 @@ export type RejectCode =
   | 'not_accepted'
   | 'duplicate_event'
   | 'event_not_allowed'
+  | 'cash_unknown'
 
 const reject = (code: RejectCode, message: string): Rejection => ({ ok: false, code, message })
 
@@ -192,6 +194,11 @@ function applyRaw(doc: ExchangeDoc, cmd: Command, ctx: ApplyContext): Applied | 
       if (!v || v.n !== cmd.n) return reject('version_not_latest', `version ${cmd.n} is not the latest`)
       if (v.termsHash !== null) return reject('already_accepted', `version ${cmd.n} is already accepted`)
       if (!confirmationState(doc).all || missingForBreakdown(doc).length > 0) return reject('not_ready_to_accept', 'every value must be entered and confirmed first')
+      if (doc.events.some((e) => e.type === 'walked_away')) return reject('event_not_allowed', 'this exchange was closed (walked away)')
+      // Decision (team to confirm): accepting means agreeing to a final amount, so the cash must be known.
+      const b = computeBreakdown(doc)
+      if (b.status !== 'ok') return reject('not_ready_to_accept', 'the breakdown is not available')
+      if (b.breakdown.totals.cash.status !== 'ok') return reject('cash_unknown', 'the final cash amount cannot be worked out (e.g. GST amount unknown); get the missing amount from the shop first')
       // The seal must be exactly the terms as they are now (the hash itself is checked by the repository).
       if (cmd.terms !== termsText(doc, cmd.n)) return reject('seal_mismatch', 'the terms changed after the seal was made; try again')
       if (doc.events.some((e) => e.id === cmd.eventId)) return reject('duplicate_event', 'already recorded')
@@ -213,6 +220,8 @@ function applyRaw(doc: ExchangeDoc, cmd: Command, ctx: ApplyContext): Applied | 
       const v = latestVersion(doc)
       const acceptedLatest = !!v && v.termsHash !== null && doc.events.some((x) => x.type === 'accepted' && x.n === v.n)
       const notAllowed = (m: string) => reject('event_not_allowed', m)
+      // Walking away closes the exchange; only a refund (e.g. of an advance) may still be recorded.
+      if (doc.events.some((x) => x.type === 'walked_away') && !(e.type === 'payment' && e.kind === 'refund')) return notAllowed('this exchange was closed (walked away)')
       switch (e.type) {
         case 'accepted':
           return notAllowed('use accept')
@@ -226,6 +235,8 @@ function applyRaw(doc: ExchangeDoc, cmd: Command, ctx: ApplyContext): Applied | 
         case 'surrendered': {
           if (!acceptedLatest) return notAllowed('accept the terms before handing over gold') // INV-11
           if (!e.pieceIds.length || e.pieceIds.some((id) => doc.pieces.find((p) => p.id === id)?.side !== 'old')) return notAllowed('only old pieces are handed over')
+          const already = new Set(doc.events.flatMap((x) => (x.type === 'surrendered' ? x.pieceIds : [])))
+          if (new Set(e.pieceIds).size !== e.pieceIds.length || e.pieceIds.some((id) => already.has(id))) return notAllowed('that piece was already handed over')
           break
         }
         case 'inspected':

@@ -11,9 +11,10 @@
 import { confirmationState } from '../store/fields'
 import type { ExchangeDoc, QuoteVersion } from '../store/types'
 
-export const TERMS_FORMAT = 'kasauti-terms/1'
+export const TERMS_FORMAT = 'kasauti-terms/2'
 /** Recorded inside every seal: which calculation rules the family saw. */
-export const ENGINE_ID = 'kasauti-engine/1 (A: src/engine)'
+/** Placeholder until A versions the engine; A should bump this whenever calculation rules change. */
+export const ENGINE_ID = 'kasauti-engine/2026-12-06 (A: src/engine)'
 
 export function canonical(v: unknown): string {
   if (v === null || typeof v === 'boolean') return JSON.stringify(v)
@@ -49,7 +50,11 @@ export function termsText(doc: ExchangeDoc, n: number): string {
     version: quotePart(v),
     pieces: doc.pieces,
     rate: doc.rate,
-    confirmed: confirmationState(doc).fields.map((f) => ({ key: f.key, value: f.value })),
+    // Who confirmed each value and when, not only the value.
+    confirmed: confirmationState(doc).fields.map((f) => {
+      const c = doc.confirmations.find((x) => x.key === f.key && x.value === f.value)
+      return { key: f.key, value: f.value, by: c?.by ?? null, at: c?.at ?? null }
+    }),
   })
 }
 
@@ -82,10 +87,42 @@ export async function checkSeals(doc: ExchangeDoc): Promise<SealCheck[]> {
       out.push({ n: v.n, ok: false, problem: 'hash_mismatch' })
       continue
     }
-    out.push(canonical(sealedQuote) === canonical(quotePart(v)) ? { n: v.n, ok: true } : { n: v.n, ok: false, problem: 'terms_changed' })
+    if (canonical(sealedQuote) !== canonical(quotePart(v))) {
+      out.push({ n: v.n, ok: false, problem: 'terms_changed' })
+      continue
+    }
+    // While the accepted version is the latest, nothing it rests on may differ from the snapshot either.
+    if (doc.versions.at(-1)?.n === v.n) {
+      const t = JSON.parse(v.sealed.terms) as { pieces: unknown; rate: unknown; confirmed: { key: string; value: string }[] }
+      const nowValues = confirmationState(doc).fields.map((f) => ({ key: f.key, value: f.value }))
+      const thenValues = t.confirmed.map((c) => ({ key: c.key, value: c.value }))
+      if (canonical(t.pieces) !== canonical(doc.pieces) || canonical(t.rate) !== canonical(doc.rate) || canonical(thenValues) !== canonical(nowValues)) {
+        out.push({ n: v.n, ok: false, problem: 'terms_changed' })
+        continue
+      }
+    }
+    out.push({ n: v.n, ok: true })
   }
   return out
 }
 
 /** First 4 + last 4 hex characters, for people to compare by eye ("a1b2…c3d4"). */
 export const shortHash = (h: string) => `${h.slice(0, 4)}…${h.slice(-4)}`
+
+/**
+ * The exchange exactly as accepted in version n, rebuilt from its seal: its own pieces, rate and
+ * confirmations. Use this to show or export an accepted version (never the current working data).
+ */
+export function docAtAcceptance(doc: ExchangeDoc, n: number): ExchangeDoc | null {
+  const v = doc.versions.find((x) => x.n === n)
+  if (!v?.sealed) return null
+  const t = JSON.parse(v.sealed.terms) as { pieces: ExchangeDoc['pieces']; rate: ExchangeDoc['rate']; confirmed: { key: string; value: string; by: 'owner' | 'operator' | null; at: string | null }[] }
+  return {
+    ...doc,
+    pieces: t.pieces,
+    rate: t.rate,
+    versions: doc.versions.filter((x) => x.n <= n),
+    confirmations: t.confirmed.map((c) => ({ key: c.key, value: c.value, by: c.by ?? 'owner', at: c.at ?? '' })),
+    events: doc.events,
+  }
+}

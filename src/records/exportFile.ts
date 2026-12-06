@@ -9,7 +9,7 @@ import { computeBreakdown } from '../engine/compute'
 import { explain } from '../explain/explain'
 import { ExchangeDoc, type ExchangeRepo } from '../store'
 import { formatIndian } from '../screens/entry/numbers'
-import { canonical, checkSeals, sha256, shortHash, type SealCheck } from './seal'
+import { canonical, checkSeals, docAtAcceptance, sha256, shortHash, type SealCheck } from './seal'
 
 export const EXPORT_FORMAT = 'kasauti-export/1'
 
@@ -18,12 +18,12 @@ export interface ExportFile {
   exportedAt: string
   appVersion: string
   doc: ExchangeDoc
-  /** sha256(canonical({ format, doc })) */
+  /** sha256(canonical({ format, exportedAt, appVersion, doc })): every field of the file except the hash itself. */
   exportHash: string
 }
 
 export async function makeExport(doc: ExchangeDoc, now: string, appVersion: string): Promise<ExportFile> {
-  const exportHash = await sha256(canonical({ format: EXPORT_FORMAT, doc }))
+  const exportHash = await sha256(canonical({ format: EXPORT_FORMAT, exportedAt: now, appVersion, doc }))
   return { format: EXPORT_FORMAT, exportedAt: now, appVersion, doc, exportHash }
 }
 
@@ -44,7 +44,8 @@ export async function verifyExport(text: string): Promise<Verified> {
   const f = raw as Partial<ExportFile>
   if (!f || typeof f !== 'object' || f.format !== EXPORT_FORMAT || typeof f.exportHash !== 'string') return { ok: false, problem: 'not_kasauti' }
   // Hash what the file says first: any edit (even one that still looks valid) is caught here.
-  if ((await sha256(canonical({ format: EXPORT_FORMAT, doc: f.doc }))) !== f.exportHash) return { ok: false, problem: 'changed' }
+  // The fingerprint shows the file is unchanged since export. It does not prove who made it.
+  if ((await sha256(canonical({ format: EXPORT_FORMAT, exportedAt: f.exportedAt, appVersion: f.appVersion, doc: f.doc }))) !== f.exportHash) return { ok: false, problem: 'changed' }
   const parsed = ExchangeDoc.safeParse(f.doc)
   if (!parsed.success) return { ok: false, problem: 'invalid', detail: parsed.error.issues[0]?.message ?? '' }
   const seals = await checkSeals(parsed.data)
@@ -63,12 +64,19 @@ export type ImportResult =
 export async function importExport(repo: ExchangeRepo, text: string): Promise<ImportResult> {
   const v = await verifyExport(text)
   if (!v.ok) return v.detail === undefined ? { ok: false, problem: v.problem } : { ok: false, problem: v.problem, detail: v.detail }
-  const here = await repo.get(v.doc.id).catch(() => null)
-  if (here) {
-    const same = (await sha256(canonical({ format: EXPORT_FORMAT, doc: here }))) === v.exportHash
-    return same ? { ok: true, status: 'already_here', doc: here } : { ok: false, problem: 'conflict' }
+  const compare = async () => {
+    const here = await repo.get(v.doc.id).catch(() => null)
+    if (!here) return null
+    return canonical(here) === canonical(v.doc) ? ({ ok: true, status: 'already_here', doc: here } as const) : ({ ok: false, problem: 'conflict' } as const)
   }
-  await repo.db.docs.add({ id: v.doc.id, updatedAt: v.doc.createdAt, doc: v.doc })
+  const existing = await compare()
+  if (existing) return existing
+  try {
+    await repo.db.docs.add({ id: v.doc.id, updatedAt: v.doc.createdAt, doc: v.doc })
+  } catch {
+    // Another import of the same id won the race between the check and the insert: never overwrite.
+    return (await compare()) ?? { ok: false, problem: 'conflict' }
+  }
   return { ok: true, status: 'imported', doc: v.doc }
 }
 
@@ -89,8 +97,17 @@ const EVENT_LABEL: Record<string, { en: string; hi: string }> = {
 export function exportHtml(file: ExportFile, lang: 'hi' | 'en'): string {
   const { doc } = file
   const T = (en: string, hi: string) => (lang === 'hi' ? hi : en)
-  const b = computeBreakdown(doc)
-  const lines = b.status === 'ok' ? explain(b.breakdown, doc, lang).lines.map((l) => `<li>${esc(l.text)}</li>`).join('') : `<li>${esc(T('Breakdown not available: values not all confirmed.', 'हिसाब उपलब्ध नहीं: सभी मानों की पुष्टि नहीं हुई।'))}</li>`
+  // Each accepted version is shown from ITS OWN seal (what the family accepted then); an open version from current data.
+  const section = (title: string, d: ExchangeDoc) => {
+    const b = computeBreakdown(d)
+    const lines = b.status === 'ok' ? explain(b.breakdown, d, lang).lines.map((l) => `<li>${esc(l.text)}</li>`).join('') : `<li>${esc(T('Breakdown not available: values not all confirmed.', 'हिसाब उपलब्ध नहीं: सभी मानों की पुष्टि नहीं हुई।'))}</li>`
+    return `<h2>${esc(title)}</h2><ol>${lines}</ol>`
+  }
+  const latest = doc.versions.at(-1)!
+  const lines = [
+    ...doc.versions.filter((v) => v.termsHash).map((v) => section(T(`Version ${v.n}, as accepted`, `संस्करण ${v.n}, जैसा स्वीकार हुआ`), docAtAcceptance(doc, v.n)!)),
+    ...(latest.termsHash ? [] : [section(T(`Version ${latest.n} (open, not accepted)`, `संस्करण ${latest.n} (खुला, स्वीकार नहीं)`), doc)]),
+  ].join('')
   const versions = doc.versions
     .map((v) => `<li>${T('Version', 'संस्करण')} ${v.n}: ${v.termsHash ? `${T('accepted, seal', 'स्वीकार, सील')} <code>${esc(v.termsHash)}</code>` : T('open (not accepted)', 'खुला (स्वीकार नहीं)')}</li>`)
     .join('')
@@ -105,7 +122,7 @@ export function exportHtml(file: ExportFile, lang: 'hi' | 'en'): string {
 <h1>कसौटी · Kasauti</h1>
 <p class="note">${esc(T('This page is only a view. The record is the JSON file with the same name; the app checks it. Editing this page changes nothing.', 'यह पेज केवल देखने के लिए है। रिकॉर्ड उसी नाम की JSON फ़ाइल है, जिसे ऐप जाँचता है। इस पेज को बदलने से कुछ नहीं बदलता।'))}</p>
 <p>${T('Exchange', 'सौदा')} <code>${esc(doc.id)}</code> · ${T('created', 'बनाया')} ${esc(doc.createdAt)} (${T('device time', 'फ़ोन का समय')}) · ${T('exported', 'निर्यात')} ${esc(file.exportedAt)}</p>
-<h2>${T('How each number is worked out', 'हर रक़म कैसे बनी')}</h2><ol>${lines}</ol>
+<p><strong>${T('How each number is worked out', 'हर रक़म कैसे बनी')}</strong></p>${lines}
 <h2>${T('Versions', 'संस्करण')}</h2><ul>${versions}</ul>
 <h2>${T('What happened', 'क्या हुआ')}</h2><ul>${events || `<li>${T('Nothing recorded yet', 'अभी कुछ दर्ज नहीं')}</li>`}</ul>
 <p>${T('File fingerprint', 'फ़ाइल फ़िंगरप्रिंट')}: <code>${esc(file.exportHash)}</code></p>

@@ -102,6 +102,35 @@ describe('rule 7: outdated sets never overwrite', () => {
   })
 })
 
+describe('Astra review 6 Dec', () => {
+  const rateDraft = (perGrams: string) => draft({ key: 'rate.price', unit: 'rupees', value: '14100', kind: undefined, basis: { perGrams, finenessPpt: null, taxIncluded: null } })
+  it('same price, different weight basis is NOT "the same": replacement shows both bases', () => {
+    const d = golden() // ₹14,100 per 1 g
+    const p = planFill(withDrafts(d, [rateDraft('10')]), rateDraft('10'), 'rate.price', false)
+    expect(p).toMatchObject({ ok: true, replaces: true })
+    if (!p.ok) return
+    expect(p.before!.note!.en).toContain('per 1 g')
+    expect(p.after.note!.en).toContain('per 10 g')
+    const shopRate = run(d, { type: 'setRate', rate: { ...d.rate!, source: 'shop (voice)', synthetic: false } })
+    expect(planFill(withDrafts(shopRate, [rateDraft('1')]), rateDraft('1'), 'rate.price', false)).toEqual({ ok: false, reason: 'same_value' })
+    // same number + basis but a sample rate vs the shop's own: provenance changes, so it is shown, not hidden
+    expect(planFill(withDrafts(d, [rateDraft('1')]), rateDraft('1'), 'rate.price', false)).toMatchObject({ ok: true, replaces: true })
+  })
+  it('cash pay vs receive with the same number is a real change, and the sign is kept', () => {
+    const d = run(golden(), { type: 'editQuote', n: 1, patch: { shopQuoted: { cash: '500' } } })
+    const c = draft({ key: 'quote.shop.cash', unit: 'rupees', value: '500', kind: undefined, direction: 'to_family' })
+    const p = planFill(withDrafts(d, [c]), c, 'quote.shop.cash', false)
+    expect(p).toMatchObject({ ok: true, replaces: true })
+    if (p.ok) expect([p.before!.number, p.after.number]).toEqual(['500', '-500'])
+  })
+  it('rule 7 as implemented: 10 → 12 → 10 counts as unchanged (current value equals what was heard against)', () => {
+    const saved = withDrafts(golden(), [draft({ value: '5' })])
+    const baseline = fieldValues(saved)
+    const back = run(saved, { type: 'editQuote', n: 1, patch: { gst: { kind: 'pct', pct: '18', base: 'gold_plus_making' } } }, { type: 'editQuote', n: 1, patch: { gst: { kind: 'pct', pct: '3', base: 'gold_plus_making' } } })
+    expect(changedSinceHeard(back, 'quote.gst', baseline, true)).toBe(false)
+  })
+})
+
 describe('rule 7 per field: confirming is not a change, typing is', () => {
   it('after saving, confirming a field keeps it replaceable; typing a new value blocks it', () => {
     const saved = withDrafts(golden(), [draft({ value: '5' })])
@@ -198,7 +227,9 @@ describe('every field kind, and nothing guessed', () => {
 
   it('same value is a no-op (incl. 30 vs 30.000), unknown or wrong-side targets refused', () => {
     expect(plan({ value: '3' }, 'quote.gst')).toEqual({ ok: false, reason: 'same_value' })
-    expect(plan({ key: 'piece.?.grossWeight', unit: 'grams', value: '30.000', kind: undefined }, `piece.${bangles.id}.grossWeight`)).toEqual({ ok: false, reason: 'same_value' })
+    // 30 vs 30.000: different recorded precision → offered as a visible replacement, never silently equal
+    expect(plan({ key: 'piece.?.grossWeight', unit: 'grams', value: '30.000', kind: undefined }, `piece.${bangles.id}.grossWeight`)).toMatchObject({ ok: true, replaces: true })
+    expect(plan({ key: 'piece.?.grossWeight', unit: 'grams', value: '30', kind: undefined }, `piece.${bangles.id}.grossWeight`)).toEqual({ ok: false, reason: 'same_value' })
     expect(plan({ key: 'piece.?.grossWeight', unit: 'grams', value: '5', kind: undefined }, 'piece.NOPE.grossWeight')).toEqual({ ok: false, reason: 'no_field' })
     expect(plan({ key: 'quote.old.?.deductionPct', value: '2', percentBase: 'gold_value' }, `quote.old.${necklace.id}.deductionPct`)).toEqual({ ok: false, reason: 'no_field' })
     expect(plan({ unit: 'grams', value: '5', kind: undefined }, 'quote.gst')).toEqual({ ok: false, reason: 'unsupported' })
