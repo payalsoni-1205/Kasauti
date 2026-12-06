@@ -5,6 +5,7 @@
  * as "cannot be worked out" with the reason, never as ₹0. The what-if (flag WHATIF) is
  * labelled as a scenario, never as the shop's quote.
  */
+import { ReadAloud } from '../../voice'
 import { useMemo, useState } from 'react'
 import { isOn } from '../../app/flags'
 import { computeBreakdown } from '../../engine/compute'
@@ -119,6 +120,8 @@ export function BreakdownScreen({ doc, lang, onConfirm }: { doc: ExchangeDoc; la
       <Summary b={b} lang={lang} />
 
       <h2>{T.how[lang]}</h2>
+      {/* C's read-aloud (flag VOICE): speaks A's fixed sentences, numbers as words. */}
+      {isOn('VOICE') && <ReadAloud texts={e.lines.map((l) => l.speech)} lang={lang} />}
       <ol className="bd-lines">
         {e.lines.map((l, i) => (
           <li key={i} className={`bd-line bd-${l.id}`} data-testid="bd-line" data-template={l.id}>{l.text}</li>

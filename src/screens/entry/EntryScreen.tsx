@@ -7,6 +7,13 @@ import { ConfirmPanel } from './ConfirmPanel'
 import { goldenCaseCommands } from './golden'
 import { PiecesSection, RateSection, TermsSection } from './sections'
 import { useExchange } from './useExchange'
+import { matchFields, VoicePanel, type VoiceDraft as CVoiceDraft } from '../../voice'
+import { ISSUE_TEXT } from '../../voice/adapter'
+import type { MatchDraft } from './VoiceSuggestions'
+
+/** C's matcher, adapted to the Confirm step: field keys this draft may fill. */
+const matchDraft: MatchDraft = (draft, doc) => matchFields(draft as unknown as CVoiceDraft, doc).map((f) => f.key)
+const issueText = (code: string, lang: 'hi' | 'en') => ISSUE_TEXT[code]?.[lang] ?? code
 
 type Step = 'rate' | 'pieces' | 'terms' | 'confirm' | 'breakdown'
 const STEPS: { id: Step; en: string; hi: string }[] = [
@@ -76,11 +83,14 @@ export function EntryScreen({ id, onBack }: { id: string; onBack: () => void }) 
         </button>
       )}
 
+      {/* Voice (flag VOICE): C's panel. Drafts it saves appear on the Confirm step, never confirmed. Typing stays available. */}
+      {isOn('VOICE') && step !== 'breakdown' && <VoicePanel doc={doc} send={send} busy={busy} lang={lang} onSaved={() => setStep('confirm')} />}
+
       {/* key=rev on form steps: after any save the form re-reads the stored values */}
       {step === 'rate' && <RateSection key={`r${doc.rev}`} doc={doc} send={send} busy={busy} lang={lang} />}
       {step === 'pieces' && <PiecesSection doc={doc} send={send} busy={busy} lang={lang} />}
       {step === 'terms' && <TermsSection key={`t${doc.rev}`} doc={doc} send={send} busy={busy} lang={lang} />}
-      {step === 'confirm' && <ConfirmPanel doc={doc} send={send} busy={busy} lang={lang} />}
+      {step === 'confirm' && <ConfirmPanel doc={doc} send={send} busy={busy} lang={lang} {...(isOn('VOICE') ? { matchDraft, issueText } : {})} />}
       {step === 'breakdown' && <BreakdownScreen doc={doc} lang={lang} onConfirm={() => setStep('confirm')} />}
 
       <div className="step-nav">

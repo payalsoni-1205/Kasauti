@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ulid } from 'ulid'
 import { apply, confirmationState, ExchangeDoc, ExchangeRepo, KasautiDB, newCommandId, newExchangeDoc, type Command } from '../../store'
-import { latestDrafts, planFill, readDraft, type VoiceDraft } from './drafts'
+import { changedSinceHeard, fieldValues, latestDrafts, planFill, readDraft, type VoiceDraft } from './drafts'
 import { goldenCaseCommands } from './golden'
 
 const ctx = { now: '2026-12-06T10:00:00.000Z' }
@@ -99,6 +99,26 @@ describe('rule 7: outdated sets never overwrite', () => {
     const d = golden()
     const r = apply(d, { type: 'addDraftSet', draftSet: { id: ulid(), docRev: d.rev - 1, createdAt: ctx.now, drafts: [] } }, ctx)
     expect(r).toMatchObject({ ok: false, code: 'stale_draft' })
+  })
+})
+
+describe('rule 7 per field: confirming is not a change, typing is', () => {
+  it('after saving, confirming a field keeps it replaceable; typing a new value blocks it', () => {
+    const saved = withDrafts(golden(), [draft({ value: '5' })])
+    const baseline = fieldValues(saved)
+    const confirmed = run(saved, { type: 'confirmField', key: 'quote.gst', value: 'pct:3', by: 'owner' })
+    expect(changedSinceHeard(confirmed, 'quote.gst', baseline, true)).toBe(false)
+    expect(planFill(confirmed, draft({ value: '5' }), 'quote.gst', false)).toMatchObject({ ok: true, replaces: true })
+    const typed = run(saved, { type: 'editQuote', n: 1, patch: { gst: { kind: 'pct', pct: '18', base: 'gold_plus_making' } } })
+    expect(changedSinceHeard(typed, 'quote.gst', baseline, true)).toBe(true)
+    expect(planFill(typed, draft({ value: '5' }), 'quote.gst', true)).toEqual({ ok: false, reason: 'would_overwrite' })
+    // other fields unaffected by that edit
+    expect(changedSinceHeard(typed, 'quote.shop.billTotal', baseline, true)).toBe(false)
+  })
+
+  it('without a baseline (after reload) falls back to the safe set-level rule', () => {
+    expect(changedSinceHeard(golden(), 'quote.gst', null, true)).toBe(true)
+    expect(changedSinceHeard(golden(), 'quote.gst', null, false)).toBe(false)
   })
 })
 

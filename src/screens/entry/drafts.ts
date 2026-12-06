@@ -23,7 +23,8 @@ export interface VoiceDraft {
   id: string
   key: string
   value: string
-  unit: 'grams' | 'rupees' | 'ppt' | 'pct'
+  /** 'none' = a spoken "none" / "not known": shown, never filled. */
+  unit: 'grams' | 'rupees' | 'ppt' | 'pct' | 'none'
   kind?: 'pct_of_gold' | 'per_gram' | 'lump' | 'pct' | 'billed_amount'
   basis?: { perGrams: string; finenessPpt: string | null; taxIncluded: boolean | null }
   percentBase?: 'gold_value' | 'weight' | null
@@ -36,7 +37,7 @@ export interface VoiceDraft {
 
 const DEC = /^(0|[1-9]\d*)(\.\d+)?$/
 const STATUSES = new Set(['ready', 'conflict', 'review'])
-const UNITS = new Set(['grams', 'rupees', 'ppt', 'pct'])
+const UNITS = new Set(['grams', 'rupees', 'ppt', 'pct', 'none'])
 
 /** Strict reading of one stored draft. Anything malformed is dropped, never repaired. */
 export function readDraft(u: unknown): VoiceDraft | null {
@@ -81,6 +82,22 @@ export type FillPlan =
 
 const no = (reason: FillRefusal): FillPlan => ({ ok: false, reason })
 
+/** Every confirm field's value right now (key → comparable value). */
+export function fieldValues(doc: ExchangeDoc): Map<string, string> {
+  return new Map(materialFields(doc).map((f) => [f.key, f.value]))
+}
+
+/**
+ * Rule 7, per field. `baseline` = field values when the screen first showed this DraftSet,
+ * right after it was saved. A field counts as changed after hearing only if ITS value differs
+ * from the baseline; confirming a value does not change it. Without a baseline (e.g. after a
+ * reload) the whole set counts as outdated once anything changed: only empty fields can be filled.
+ */
+export function changedSinceHeard(doc: ExchangeDoc, key: string, baseline: ReadonlyMap<string, string> | null, setOutdated: boolean): boolean {
+  if (!baseline) return setOutdated
+  return fieldValues(doc).get(key) !== baseline.get(key)
+}
+
 /** Current display value of a confirm field ("number" part), or null when the field is empty. */
 function currentNumber(doc: ExchangeDoc, key: string): string | null {
   return materialFields(doc).find((f) => f.key === key)?.number ?? null
@@ -92,6 +109,7 @@ function currentNumber(doc: ExchangeDoc, key: string): string | null {
  */
 export function planFill(doc: ExchangeDoc, draft: VoiceDraft, targetKey: string, outdated: boolean): FillPlan {
   if (draft.status !== 'ready') return no('not_ready')
+  if (draft.unit === 'none') return no('unsupported')
   const v = latestVersion(doc)
   if (!v || v.termsHash !== null) return no('unsupported')
   const parts = targetKey.split('.')
