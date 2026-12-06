@@ -67,7 +67,7 @@ function pieceIdsUsedBy(v: QuoteVersion): Set<string> {
  *  - quotes may only name pieces that exist, on the right side;
  *  - each piece is priced at most once per version (else its credit or price is counted twice).
  */
-function checkReferences(doc: ExchangeDoc, oldGold: OldGoldQuote[], newPieces: NewPieceQuote[]): Rejection | null {
+export function checkReferences(doc: ExchangeDoc, oldGold: OldGoldQuote[], newPieces: NewPieceQuote[]): Rejection | null {
   const side = new Map(doc.pieces.map((p) => [p.id, p.side]))
   const seen = new Set<string>()
   for (const q of oldGold) {

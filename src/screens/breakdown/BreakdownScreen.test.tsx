@@ -22,14 +22,15 @@ describe('breakdown screen', () => {
     expect(html(newExchangeDoc({ now: () => NOW }))).toContain('Still needed:</strong> gold rate, an old piece, a new piece')
   })
 
-  it('golden case: cash, bill, credit, cost and 13 lines', () => {
+  it('golden case: cash, bill, credit, cost and 17 lines', () => {
     const h = html(confirmAll(golden()))
     expect(h).toContain('data-dir="pay"')
     expect(h).toContain('<div class="bd-big">₹1,24,093</div>')
     expect(h).toMatch(/data-testid="bd-bill"><strong>₹5,95,977<\/strong>/)
     expect(h).toMatch(/data-testid="bd-credit"><strong>₹4,71,885<\/strong>/)
     expect(h).toMatch(/data-testid="bd-cost"><strong>₹88,984<\/strong>/)
-    expect(h.match(/data-testid="bd-line"/g)).toHaveLength(13)
+    expect(h.match(/data-testid="bd-line"/g)).toHaveLength(17)
+    expect(h).not.toContain('data-testid="bd-availability"')
     expect(h).toContain('data-testid="bd-questions"')
   })
 

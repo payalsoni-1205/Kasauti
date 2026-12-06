@@ -15,20 +15,24 @@
  *   new gold value              = weight × purity ÷ 1000 × R, or weight × the shop's own ₹/g
  *   wastage                     = gold value × wastage%
  *   making                      = gold value × %, weight × ₹/g, or a lump amount
- *   GST                         = (gold + wastage + making) × GST%, or the billed amount
+ *   GST                         = (gold + making) × GST% as confirmed ("on gold + making"), or the billed amount
  *   bill                        = gold + wastage + making + GST + other charges
  *   cash                        = bill − credit   (negative: the shop pays the family)
  *   cost                        = deductions + premium + wastage + making + GST + other charges
+ *                                 (= R·G_old + Cash − R·G_new, spec P2.6, with F_external = 0: not in B's model)
+ *   display adjustment          = rounded total − Σ rounded lines, per identity (REQ-12)
  */
 import { confirmationState, missingForBreakdown } from '../store/fields'
+import { checkReferences } from '../store/reducer'
 import { ExchangeDoc, type ExchangeDoc as Doc, type Piece, type QuoteVersion } from '../store/types'
-import { cmp, div, eq, fromDec, int, mul, pct, sub, sum, toFixed, type Q } from './rational'
-import type { Adjustment, Breakdown, BreakdownResult, Money, NewLine, Notice, OldLine, Purity, Reason } from './types'
+import { cmp, div, eq, fromDec, int, mul, pct, sub, sum, toExactDec, toFixed, type Q } from './rational'
+import type { Adjustment, Availability, Basis, Breakdown, BreakdownResult, DisplayAdjustments, Grams, Money, NewLine, Notice, OldLine, PieceProblem, Purity, Reason } from './types'
 
 // ---------- Money helpers ----------
 
 export const ok = (v: Q): Money => ({ status: 'ok', q: v, rupees: toFixed(v, 0), paise: toFixed(v, 2) })
-export const na = (...reasons: Reason[]): Money => ({ status: 'unavailable', reasons: [...new Set(reasons)] })
+/** Reasons are de-duplicated and sorted, so the output never depends on the order pieces were entered. */
+export const na = (...reasons: Reason[]): Money => ({ status: 'unavailable', reasons: [...new Set(reasons)].sort() })
 
 /** Combine amounts: available only if every input is available; otherwise all reasons together. */
 function lift(fn: (...v: Q[]) => Q, ...ms: Money[]): Money {
@@ -148,12 +152,69 @@ function adjust(identity: Adjustment['identity'], shop: string | undefined, engi
   return { identity, shop, engine, diff: ok(d), verdict }
 }
 
+// ---------- Structure ----------
+
+function structureProblem(doc: Doc): string | null {
+  const ids = new Set<string>()
+  for (const p of doc.pieces) {
+    if (ids.has(p.id)) return `piece id ${p.id} is used twice`
+    ids.add(p.id)
+  }
+  for (const v of doc.versions) {
+    const bad = checkReferences(doc, v.oldGold, v.newPieces)
+    if (bad) return `version ${v.n}: ${bad.message}`
+  }
+  return null
+}
+
+// ---------- Availability, basis, fine grams, display adjustments ----------
+
+function basisOf(pu: Purity): Basis {
+  if (pu.status === 'conflict') return 'conflicting'
+  if (pu.status !== 'ok') return 'unknown'
+  const k = new Set(pu.sources)
+  if (k.has('lab_report')) return 'external_measurement'
+  if (k.has('huid_record') || k.has('old_hallmark') || k.has('invoice')) return 'historical_record'
+  if (k.has('shop_declared')) return 'shop_declared'
+  return 'family_statement'
+}
+
+function problemOf(p: Piece): PieceProblem | null {
+  const pu = purityOf(p)
+  return pu.status === 'unsupported' ? 'unsupported' : pu.status === 'missing' ? 'no_basis' : pu.status === 'conflict' ? 'conflicting' : null
+}
+
+function fineGrams(ps: Piece[]): Grams {
+  const reasons: Reason[] = []
+  let g = int(0)
+  for (const p of ps) {
+    const pu = purityOf(p)
+    const why = purityReason(pu)
+    if (why) reasons.push(why)
+    else g = sum([g, div(mul(fromDec(goldWeight(p)), fromDec((pu as { ppt: string }).ppt)), int(1000))])
+  }
+  if (reasons.length) return { status: 'unavailable', reasons: [...new Set(reasons)].sort() }
+  return { status: 'ok', exact: toExactDec(g) ?? toFixed(g, 6), display: toFixed(g, 3) }
+}
+
+const whole = (m: Money): bigint | null => (m.status === 'ok' ? BigInt(toFixed(m.q, 0)) : null)
+function adjustment(totalM: Money, parts: (bigint | null)[]): string | null {
+  const t = whole(totalM)
+  if (t === null || parts.some((x) => x === null)) return null
+  return (t - parts.reduce<bigint>((a, b) => a + b!, 0n)).toString()
+}
+
 // ---------- Entry point ----------
 
 export function computeBreakdown(input: unknown): BreakdownResult {
   const parsed = ExchangeDoc.safeParse(input)
-  if (!parsed.success) return { status: 'invalid', message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }
+  if (!parsed.success) return { status: 'invalid', code: 'schema', message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }
   const doc = parsed.data
+
+  // Structure (A-26): a document that did not come through B's reducer (import, edited local data)
+  // can name missing pieces, price a piece twice or reuse a piece id. Refuse it: never guess.
+  const broken = structureProblem(doc)
+  if (broken) return { status: 'invalid', code: 'structure', message: broken }
 
   const missing = missingForBreakdown(doc)
   if (missing.length) return { status: 'not_ready', missing }
@@ -173,7 +234,9 @@ export function build(doc: Doc): Breakdown {
 
   const beforeTax = total(neu.flatMap((l) => [l.goldValue, l.wastage, l.making]))
   const g = v.gst
-  const gst = g.kind === 'pct' ? lift((b) => pct(b, fromDec(g.pct)), beforeTax) : g.kind === 'billed_amount' ? ok(fromDec(g.rupees)) : na('gst_amount_unknown')
+  // GST base as confirmed by the person: "on gold + making" (B's field note). Wastage is not added in.
+  const gstBase = total(neu.flatMap((l) => [l.goldValue, l.making]))
+  const gst = g.kind === 'pct' ? lift((b) => pct(b, fromDec(g.pct)), gstBase) : g.kind === 'billed_amount' ? ok(fromDec(g.rupees)) : na('gst_amount_unknown')
   const otherCharges = v.otherCharges.map((c) => ({ label: c.label, amount: ok(fromDec(c.rupees)) }))
   const other = total(otherCharges.map((c) => c.amount))
   const bill = total([beforeTax, gst, other])
@@ -196,6 +259,42 @@ export function build(doc: Doc): Breakdown {
   if (allPurity.some((p) => p.status === 'unsupported')) notices.push('unsupported_pieces')
   if (allPurity.some((p) => p.status === 'conflict')) notices.push('conflicting_purity')
   if (allPurity.some((p) => p.status === 'ok' && p.sources.every((k) => k === 'shop_declared'))) notices.push('purity_from_shop_only')
+  if (g.kind === 'pct' && neu.some((l) => l.wastagePct !== null && l.wastage.status === 'ok' && l.wastage.q.n !== 0n)) notices.push('gst_base_excludes_wastage')
+
+  // Availability (spec P2.6, REQ-02/04): which pieces stop a whole-deal result.
+  const pieceById = new Map(doc.pieces.map((p) => [p.id, p]))
+  const problems = doc.pieces.flatMap((p) => {
+    const pr = problemOf(p)
+    return pr ? [{ pieceId: p.id, problem: pr }] : []
+  })
+  const ownQuote = new Set(v.oldGold.flatMap((q) => (q.kind === 'lump_credit' ? [] : [q.pieceId])))
+  const unsupportedOnlyAndSeparate =
+    problems.length > 0 && problems.every((x) => x.problem === 'unsupported' && pieceById.get(x.pieceId)!.side === 'old' && ownQuote.has(x.pieceId))
+  const otherReasons = [cash, costTotal].flatMap((m) => (m.status === 'unavailable' ? m.reasons : []))
+    .filter((r) => r !== 'unsupported_piece' && r !== 'no_purity_evidence' && r !== 'conflicting_purity')
+  const nonPieceReasons = [...new Set(otherReasons)].sort()
+  const state: Availability['state'] =
+    problems.length === 0 ? (nonPieceReasons.length === 0 && cash.status === 'ok' && costTotal.status === 'ok' ? 'AVAILABLE' : 'UNAVAILABLE')
+      : unsupportedOnlyAndSeparate && nonPieceReasons.length === 0 ? 'PARTIAL' : 'UNAVAILABLE'
+  const availability: Availability = { state, problems, reasons: nonPieceReasons }
+  const excluded = new Set(problems.map((x) => x.pieceId))
+  const partial = state === 'PARTIAL'
+    ? { creditSubtotal: total(old.filter((l) => !l.pieceIds.some((id) => excluded.has(id))).map((l) => l.credit)), excludes: [...excluded] }
+    : null
+
+  // Basis describes the purity records only; a non-gold piece keeps its record's basis (its
+  // problem is shown separately in availability).
+  const basisByPiece = doc.pieces.map((p) => ({ pieceId: p.id, side: p.side, basis: basisOf(purityOf({ ...p, nonGold: 'none' })) }))
+  const fine = { old: fineGrams(doc.pieces.filter((p) => p.side === 'old')), new: fineGrams(doc.pieces.filter((p) => p.side === 'new')) }
+
+  // Display adjustments (REQ-12): the lines the breakdown shows, each rounded, against the rounded total.
+  const billParts = [...neu.flatMap((l) => [l.goldValue, l.wastage, l.making]), gst, ...otherCharges.map((c) => c.amount)].map(whole)
+  const displayAdjustments: DisplayAdjustments = {
+    bill: adjustment(bill, billParts),
+    credit: adjustment(credit, old.map((l) => whole(l.credit))),
+    cash: adjustment(cash, [whole(bill), credit.status === 'ok' ? -whole(credit)! : null]),
+    cost: adjustment(costTotal, [deductions, premium, wastage, making, gst, other].map(whole)),
+  }
 
   const r = doc.rate!
   return {
@@ -206,6 +305,6 @@ export function build(doc: Doc): Breakdown {
     otherCharges,
     totals: { credit, newBeforeTax: beforeTax, other, bill, cash },
     cost: { total: costTotal, deductions, premium, wastage, making, gst, other },
-    adjustments, notices, versionN: v.n,
+    adjustments, displayAdjustments, availability, basisByPiece, fine, partial, notices, versionN: v.n,
   }
 }

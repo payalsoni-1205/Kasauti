@@ -22,11 +22,15 @@ describe('golden case explanation', () => {
       'Old piece 2 (chain): 10 g at purity 916. At this rate its gold is worth ₹1,29,156. The shop deducts 2% (₹2,583), so you get ₹1,26,573.',
       'New piece 1 (necklace): 40 g at purity 916. Gold value ₹5,16,624.',
       'New piece 1 (necklace): making charge, 12% of the gold value = ₹61,995.',
-      'GST: 3% on gold + wastage + making = ₹17,359.',
+      'GST: 3% on gold + making = ₹17,359.',
       'New jewellery bill: ₹5,95,977.',
       'Total for your old gold: ₹4,71,885.',
       'You pay the shop ₹1,24,093.',
       'This exchange costs you ₹88,984 over the rate: old-gold deductions ₹9,630, making ₹61,995, GST ₹17,359.',
+      'bill: the lines above are each shown in whole rupees, so the total has a −₹1 rounding adjustment. It is not a charge.',
+      'cash amount: the lines above are each shown in whole rupees, so the total has a +₹1 rounding adjustment. It is not a charge.',
+      'Purity based on: Old piece 1 (bangles) — shop-declared; Old piece 2 (chain) — shop-declared; New piece 1 (necklace) — shop-declared. A basis is not verified purity.',
+      'Fine gold: 34.150 g in the old pieces, 36.640 g in the new pieces.',
       "The shop's bill total of ₹5,95,977 differs only by paise (rounding).",
       "The shop's old-gold total of ₹4,71,885 differs only by paise (rounding).",
       "The shop's cash amount of ₹1,24,093 differs only by paise (rounding).",
@@ -47,8 +51,11 @@ describe('golden case explanation', () => {
     expect(hi.speech).toBe('आपको दुकान को एक लाख चौबीस हज़ार तिरानवे रुपये देने होंगे।')
   })
 
-  it('asks about the HUID and the deduction', () => {
-    expect(ex(golden(), 'en').questions.map((q) => q.id)).toEqual(['q_huid', 'q_deduction_why'])
+  it('asks about the HUID of the piece with the most fine gold, then the deduction', () => {
+    const e = ex(golden(), 'en')
+    expect(e.questions.map((q) => q.id)).toEqual(['q_huid', 'q_deduction_why'])
+    // necklace 40 g × 916 > bangles 30 g × 833 > chain 10 g × 916 (REQ-14 deterministic sensitivity)
+    expect(e.suggested!.text).toBe('Ask the shop: please show the HUID or hallmark record for New piece 1 (necklace).')
   })
 
   it('notices', () => {
@@ -69,6 +76,29 @@ describe('questions', () => {
   it('implied deduction is asked about with its amount', () => {
     const q = ex(named('as-is-rate'), 'en').questions.find((x) => x.id === 'q_implied_deduction')!
     expect(q.text).toBe('Ask the shop: the offer is ₹7,359 below the rate. What purity did you assume?')
+  })
+  it('the shop figure that differs is described as a different convention, never as wrong', () => {
+    const e = ex(named('shop-rate-wastage-other'), 'en')
+    const line = e.lines.find((l) => l.id === 'shop_differs')!
+    expect(line.text).toBe("The shop's bill total of ₹6,26,545 differs from Kasauti's calculation convention by ₹800 (more). That does not mean either is wrong.")
+  })
+  it('wastage with GST quoted on gold + making: says so and asks whether GST covers wastage', () => {
+    const c = (cases as unknown as Case[]).find((x) => x.id === 'golden')!
+    const doc = confirmAll(buildCase({ ...c, new: [{ piece: 'necklace', grpg: null, making: { kind: 'pct_of_gold', val: '12' }, wastage: '8' }], shop: {} }).doc)
+    const e = ex(doc, 'en')
+    expect(e.notices).toContain('GST here is on gold + making, as confirmed; wastage is not included in the GST base.')
+    expect(e.questions.map((q) => q.id)).toContain('q_gst_on_wastage')
+  })
+})
+
+describe('A-03 an inferred gap is never called a proven deduction', () => {
+  it('lump and per-gram offers: "credited below the rate", not "deductions"', () => {
+    for (const id of ['lump-credit', 'as-is-rate']) {
+      const cost = ex(named(id), 'en').lines.find((l) => l.id === 'cost')!.text
+      expect(cost, id).toContain('old gold credited below the rate')
+      expect(cost, id).not.toContain('deduction')
+    }
+    expect(ex(golden(), 'en').lines.find((l) => l.id === 'cost')!.text).toContain('old-gold deductions ₹9,630')
   })
 })
 

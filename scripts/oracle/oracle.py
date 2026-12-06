@@ -98,9 +98,10 @@ def expected(case):
         new.append(dict(gold=gold, ref=ref, premium=prem, wastage=wst, making=making))
 
     before = tot([x for n in new for x in (n["gold"], n["wastage"], n["making"])])
+    gst_base = tot([x for n in new for x in (n["gold"], n["making"])])  # confirmed base: gold + making
     g = case["gst"]
     if g["kind"] == "pct":
-        gst = comb(lambda b: b * F(g["pct"]) / 100, before)
+        gst = comb(lambda b: b * F(g["pct"]) / 100, gst_base)
     elif g["kind"] == "billed_amount":
         gst = F(g["rupees"])
     else:
@@ -118,11 +119,76 @@ def expected(case):
         other=other,
     )
     cost["total"] = tot(list(cost.values()))
+
+    # Fine grams per side (spec G_old, G_new): net weight x purity / 1000.
+    def grams(side):
+        out, bad = F(0), set()
+        for p in case["pieces"]:
+            if p["side"] != side:
+                continue
+            pu = purity(p)
+            if isinstance(pu, NA):
+                bad |= pu.reasons
+            else:
+                out += gw(p) * pu / 1000
+        return NA(*bad) if bad else out
+
+    # Display adjustments (REQ-12): rounded total minus the sum of the rounded lines shown.
+    def r0(x):
+        if isinstance(x, NA):
+            return None
+        a = abs(x)
+        n = (2 * a.numerator + a.denominator) // (2 * a.denominator)  # half up on magnitude
+        return -n if x < 0 else n
+
+    def adj(total, parts):
+        t = r0(total)
+        ps = [r0(p) for p in parts]
+        if t is None or any(p is None for p in ps):
+            return None
+        return t - sum(ps)
+
+    bill_parts = [x for n in new for x in (n["gold"], n["wastage"], n["making"])] + [gst] + [F(o) for o in case["other"]]
+    cr = r0(credit)
+    adjs = dict(
+        bill=adj(bill, bill_parts),
+        credit=adj(credit, [o["credit"] for o in old]),
+        cash=None if isinstance(cash, NA) or cr is None or r0(bill) is None else r0(cash) - (r0(bill) - cr),
+        cost=adj(cost["total"], [cost[k] for k in ("deductions", "premium", "wastage", "making", "gst", "other")]),
+    )
+
+    # Availability (spec P2.6, REQ-02/04): written from the spec table, not from the engine.
+    probs = {}
+    for p in case["pieces"]:
+        if p["nonGold"] != "none":
+            probs[p["key"]] = "unsupported"
+        elif not p["fineness"]:
+            probs[p["key"]] = "no_basis"
+        elif len(set(F(v) for v in p["fineness"])) > 1:
+            probs[p["key"]] = "conflicting"
+    separately = {q["piece"] for q in case["old"] if q["kind"] != "lump_credit"}
+    side = {p["key"]: p["side"] for p in case["pieces"]}
+    other_na = set()
+    for m in (cash, cost["total"]):
+        if isinstance(m, NA):
+            other_na |= m.reasons - {"unsupported_piece", "no_purity_evidence", "conflicting_purity"}
+    if not probs:
+        state = "AVAILABLE" if not other_na else "UNAVAILABLE"
+    elif all(v == "unsupported" and side[k] == "old" and k in separately for k, v in probs.items()) and not other_na:
+        state = "PARTIAL"
+    else:
+        state = "UNAVAILABLE"
+
     return dict(rate=R, old=old, new=new, gst=gst, before=before, other=other,
-                bill=bill, credit=credit, cash=cash, cost=cost)
+                bill=bill, credit=credit, cash=cash, cost=cost,
+                fine=dict(old=grams("old"), new=grams("new")),
+                adjust={k: (None if v is None else str(v)) for k, v in adjs.items()},
+                availability=state)
 
 
 def enc(x):
+    if x is None or isinstance(x, str):
+        return x
     if isinstance(x, NA):
         return {"na": sorted(x.reasons)}
     return f"{x.numerator}/{x.denominator}"
@@ -191,6 +257,25 @@ def named():
     cases.append(golden(id="net-weight-stated", note="Shop states net weights below gross (plain gold)",
         pieces=[dict(key="bangles", side="old", gross="30.250", net="30.000", nonGold="none", fineness=["833"]),
                 g["pieces"][1], dict(key="necklace", side="new", gross="40.120", net="40.000", nonGold="none", fineness=["916"])], shop={}))
+    cases.append(golden(id="spec-test-04", note="Plan TEST-04: old 100 g @916, new 20 g @916, 2% deduction, 12% making, 3% GST (family receives)",
+        pieces=[dict(key="old", side="old", gross="100", net=None, nonGold="none", fineness=["916"]),
+                dict(key="new", side="new", gross="20", net=None, nonGold="none", fineness=["916"])],
+        old=[dict(kind="fineness_deduction", piece="old", pct="2")],
+        new=[dict(piece="new", grpg=None, making=dict(kind="pct_of_gold", val="12"), wastage=None)], shop={}))
+    cases.append(golden(id="unsupported-in-lump", note="Plan TEST-27: unsupported old piece inside one combined credit: UNAVAILABLE",
+        pieces=[dict(key="bangles", side="old", gross="30", net=None, nonGold="lac", fineness=["833"])] + g["pieces"][1:],
+        old=[dict(kind="lump_credit", pieces=["bangles", "chain"], rupees="450000")], shop={}))
+    # Settlement direction near zero (A-13). Bill = 40 g x 13,500 + 25,000 making + 18,000 GST = 5,83,000.
+    def settle(cid, note, lump):
+        return golden(id=cid, note=note,
+            old=[dict(kind="lump_credit", pieces=["bangles", "chain"], rupees=lump)],
+            new=[dict(piece="necklace", grpg="13500", making=dict(kind="lump", val="25000"), wastage=None)],
+            gst=dict(kind="billed_amount", rupees="18000"), shop={})
+    cases.append(settle("settle-zero", "Credit equals the bill: no cash changes hands", "583000"))
+    cases.append(settle("settle-plus-40p", "Family owes 40 paise: shown as no cash (under ₹1)", "582999.6"))
+    cases.append(settle("settle-minus-30p", "Shop owes 30 paise: shown as no cash (under ₹1)", "583000.3"))
+    cases.append(settle("settle-plus-50p", "Family owes exactly 50 paise: rounds half-up to ₹1 to pay", "582999.5"))
+    cases.append(settle("settle-minus-50p", "Shop owes exactly 50 paise: rounds to ₹1 to receive", "583000.5"))
     return cases
 
 

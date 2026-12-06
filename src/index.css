@@ -42,7 +42,7 @@ footer { margin-top: 32px; font-size: 0.75rem; text-align: center; }
 /* ---- entry + confirmation ---- */
 .topbar { display: flex; justify-content: space-between; }
 .steps { display: flex; gap: 4px; margin: 8px 0 12px; position: sticky; top: 0; background: var(--bg); padding: 4px 0; z-index: 1; }
-.step { flex: 1; background: #fff; border: 1px solid #eadfcd; border-radius: 8px; color: var(--ink); font-size: 0.9rem; }
+.step { flex: 1; min-width: 0; padding-left: 2px; padding-right: 2px; background: #fff; border: 1px solid #eadfcd; border-radius: 8px; color: var(--ink); font-size: clamp(0.68rem, 3.3vw, 0.9rem); }
 .step.active { background: var(--gold); color: #fff; border-color: var(--gold); }
 .badge { display: block; font-size: 0.7rem; }
 .card { background: #fff; border: 1px solid #eadfcd; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }

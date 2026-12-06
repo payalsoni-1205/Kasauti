@@ -23,6 +23,24 @@ export type Reason =
   /** GST is included in prices but the amount is not known. */
   | 'gst_amount_unknown'
 
+/** Spec P2.6 basis labels (REQ-04). family_statement is B's extra evidence kind with no spec label yet. */
+export type Basis = 'shop_declared' | 'historical_record' | 'external_measurement' | 'family_statement' | 'conflicting' | 'unknown'
+
+export type Grams =
+  | { status: 'ok'; /** exact decimal grams */ exact: string; /** 3 decimals, half-up */ display: string }
+  | { status: 'unavailable'; reasons: Reason[] }
+
+export type PieceProblem = 'unsupported' | 'no_basis' | 'conflicting'
+
+export interface Availability {
+  /** Spec P2.6: AVAILABLE · PARTIAL (supported part quoted separately) · UNAVAILABLE. */
+  state: 'AVAILABLE' | 'PARTIAL' | 'UNAVAILABLE'
+  /** Pieces that stop a whole-deal result, and why. */
+  problems: { pieceId: string; problem: PieceProblem }[]
+  /** Other reasons a whole-deal figure is missing (rate includes GST, GST unknown, ...). */
+  reasons: Reason[]
+}
+
 export type Money =
   | { status: 'ok'; q: Q; /** whole rupees, half-up */ rupees: string; /** two decimals, half-up */ paise: string }
   | { status: 'unavailable'; reasons: Reason[] }
@@ -90,6 +108,20 @@ export type Notice =
   | 'unsupported_pieces'
   | 'purity_from_shop_only'
   | 'conflicting_purity'
+  /** Wastage is charged but GST is quoted "on gold + making": whether GST also covers wastage is a question for the shop. */
+  | 'gst_base_excludes_wastage'
+
+/**
+ * Display adjustments (REQ-12): whole rupees, signed. When the rounded lines of an identity do
+ * not add up to its rounded total, the difference is shown as its own line. Display-only:
+ * never a charge, never added back into any value. null when the identity is unavailable.
+ */
+export interface DisplayAdjustments {
+  bill: string | null
+  credit: string | null
+  cash: string | null
+  cost: string | null
+}
 
 export interface Breakdown {
   /** Rupees per gram of pure (1000) gold, derived from the entered rate. */
@@ -121,9 +153,18 @@ export interface Breakdown {
     other: Money
   }
   adjustments: Adjustment[]
+  displayAdjustments: DisplayAdjustments
+  availability: Availability
+  basisByPiece: { pieceId: string; side: 'old' | 'new'; basis: Basis }[]
+  /** Grams of fine gold: Σ weight × purity ÷ 1000 (G_old, G_new in the spec). */
+  fine: { old: Grams; new: Grams }
+  /** PARTIAL only: credit of the supported old pieces, and the pieces it excludes. */
+  partial: { creditSubtotal: Money; excludes: string[] } | null
   notices: Notice[]
   versionN: number
 }
+
+export type InvalidCode = 'schema' | 'structure'
 
 export type BreakdownResult =
   | { status: 'ok'; breakdown: Breakdown }
@@ -132,4 +173,4 @@ export type BreakdownResult =
   /** Values not confirmed by a person. The engine never calculates with them. */
   | { status: 'unconfirmed'; keys: string[] }
   /** The document itself is malformed. */
-  | { status: 'invalid'; message: string }
+  | { status: 'invalid'; code: InvalidCode; message: string }
