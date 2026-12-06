@@ -4,7 +4,9 @@ on:
   push:
     branches: [main]
 jobs:
+  # B: the app at the repo root
   check:
+    name: app (lint, test, build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +18,33 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  # C: the voice service. Skips itself on branches that don't have worker/ yet.
+  worker:
+    name: worker (typecheck, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: |
+          if [ -f worker/package-lock.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No worker/ on this branch yet - skipping."
+          fi
+      - if: steps.has.outputs.present == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - if: steps.has.outputs.present == 'true'
+        working-directory: worker
+        run: npm ci
+      - if: steps.has.outputs.present == 'true'
+        working-directory: worker
+        run: npm run typecheck
+      - if: steps.has.outputs.present == 'true'
+        working-directory: worker
+        run: npm test
