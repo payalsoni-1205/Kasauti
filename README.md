@@ -25,6 +25,10 @@ npm run preview   # serve the build (service worker active)
 | `src/screens` | Home screen | B |
 | `src/screens/entry` | Typed entry + confirmation screen, number parsing and read-back in words | B |
 | `public` | Icons for install | B |
+| `src/engine` | Calculation engine: exact arithmetic, breakdown, what-if, oracle cases | A |
+| `src/explain` | Fixed Hindi/English explanation templates, questions to ask the shop, read-aloud text | A |
+| `src/screens/breakdown` | Breakdown screen (step 5 of the entry flow) | A |
+| `scripts/oracle` | Independent Python oracle that generates `src/engine/oracle-cases.json` | A |
 
 Other folders are added by their owner when their task starts.
 
@@ -63,3 +67,17 @@ The confirm screen and the store identify each value by a key. Voice drafts shou
 | `quote.new.<pieceId>.making` / `.wastagePct` / `.goldRate` | new-piece charges |
 | `quote.gst` · `quote.other.<i>` | GST, other charges |
 | `quote.shop.billTotal` / `.credit` / `.cash` | the shop's own totals |
+
+## Engine and breakdown (A)
+
+- `computeBreakdown(doc)` calculates only when the exchange is complete **and every material value is confirmed**.
+  Otherwise it returns `not_ready` (what is missing) or `unconfirmed` (which keys). It never reads `drafts`.
+- All money is exact fractions (BigInt); nothing is rounded until it is shown, always half-up.
+- An amount that cannot be worked out is `unavailable` with reasons, never 0: stones/lac/filling (plain gold only),
+  missing or conflicting purity, net weight missing, rate including GST, GST amount unknown.
+- The shop's own totals are compared with the calculation: `match`, `rounding` (under ₹1), `differs`, or `cannot_check`.
+- `explain(breakdown, doc, lang)` gives fixed sentences (`text` for the screen, `speech` with numbers in words for read-aloud)
+  and up to 3 questions to ask the shop. Hindi wording needs native-speaker review (plan Q7).
+- What-if (flag `WHATIF`): a different old-gold deduction %, always labelled as a scenario.
+- Oracle: `python3 scripts/oracle/oracle.py` regenerates 14 plan cases + 400 seeded random cases;
+  `src/engine/oracle.test.ts` checks the engine against every one, exactly.

@@ -1,0 +1,15 @@
+/* Breakdown screen (A). Uses the app's colours from index.css. */
+.bd-summary { text-align: center; }
+.bd-cash { margin-bottom: 8px; }
+.bd-big { font-size: 2rem; font-weight: 800; color: var(--ink); }
+.bd-totals { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 8px 0 0; text-align: left; }
+.bd-totals dt { color: var(--muted); }
+.bd-totals dd { margin: 0; text-align: right; }
+.na { color: var(--warn); font-style: italic; }
+.bd-lines { padding-left: 20px; margin: 0 0 12px; }
+.bd-line { margin-bottom: 8px; line-height: 1.45; }
+.bd-line[data-template$='unavailable'], .bd-line[data-template='shop_cannot_check'] { color: var(--warn); }
+.bd-line[data-template='shop_differs'] { color: var(--err); font-weight: 600; }
+.bd-line[data-template^='cash_'] { font-weight: 700; }
+.bd-questions { margin: 0; padding-left: 20px; }
+.bd-questions li { margin-bottom: 6px; }
